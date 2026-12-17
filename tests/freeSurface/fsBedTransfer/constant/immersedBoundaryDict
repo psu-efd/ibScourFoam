@@ -1,0 +1,68 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2606                                 |
+|   \\  /    A nd           | Website:  www.openfoam.com                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      immersedBoundaryDict;
+}
+
+// Still water (level z = 0.15) over a sand bed at z = 0.05 with a mound that
+// emerges from the water (crest 0.20 at x = 1.4) and a submerged pit (0.04
+// deep at x = 0.6), both with 45 degree slopes. The sand slide relaxes them to
+// the angle of repose (32 degrees): the bed uncovers cells at the crest and in
+// the pit rim and buries cells at the foot of the mound and in the pit, and
+// the water of these cells is transferred along the column above them.
+cutFaces        false;
+wallSink        tangential;
+
+bed
+{
+    type            heightField;
+    floorPatch      bottom;
+    initialElevation
+    {
+        type        expression;
+        expression  #{
+            0.05 + 0.15*max(0, 1 - mag(pos().x() - 1.4)/0.15)
+          - 0.04*max(0, 1 - mag(pos().x() - 0.6)/0.04)
+        #};
+    }
+    openBoundaries  ();
+    grainDiameter   0.00026;
+    specificGravity 2.65;
+    porosity        0.4;
+    gravity         9.81;
+    criticalShields 0.05;
+    frictionCoefficient 0.625;
+    bedLoad         engelundFredsoe;
+    morphStartTime  0;
+    morphFactor     1;
+    maxBedChange    1e-3;
+    updateDistance  1e-3;
+    sandSlide       true;
+    slideDiffusivity 5e-4;
+    slideTolerance  0.01;
+    slideMaxIter    2000;
+    wetThreshold    0.5;
+    prescribedShear             // still water: no bed load, sand slide only
+    {
+        type        expression;
+        expression  #{ vector(0, 0, 0) #};
+    }
+    seepage         { type none; }
+}
+
+wallModel
+{
+    mode            stress;
+    wallLaw         { type laminar; }
+}
+
+// ************************************************************************* //

@@ -310,6 +310,16 @@ class heightFieldBed
         template<class Type>
         List<Type> columnValues(const UList<Type>& faceValues) const;
 
+        //- Combine the cell values over each column and return the column
+        //- value to its cells
+        template<class CombineOp>
+        void columnCombine
+        (
+            scalarField& cellValues,
+            const CombineOp& cop,
+            const scalar nullValue
+        ) const;
+
         //- Bed shear stress and active flags per floor face from the IB
         //- cells
         void collectShearStress(const immersedBoundary& ib);
@@ -414,6 +424,15 @@ public:
             scalarField& distance,
             vectorField& normal
         ) const;
+
+        //- z_b of the column of every cell
+        virtual tmp<scalarField> cellBedElevation() const;
+
+        //- Sum over the cells of each column
+        virtual void columnSum(scalarField& cellValues) const;
+
+        //- Minimum over the cells of each column
+        virtual void columnMin(scalarField& cellValues) const;
 
         //- Advance the bed over the flow time step
         virtual bool evolve(const immersedBoundary& ib, const scalar dt);

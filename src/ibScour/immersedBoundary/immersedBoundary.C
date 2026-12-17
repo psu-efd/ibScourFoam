@@ -32,6 +32,7 @@ License
 #include "fvMatrices.H"
 #include "surfaceInterpolate.H"
 #include "syncTools.H"
+#include "processorPolyPatch.H"
 #include "wallDist.H"
 #include "regionSplit.H"
 #include "bitSet.H"
@@ -943,6 +944,10 @@ Foam::immersedBoundary::immersedBoundary(const fvMesh& mesh)
     bed_(nullptr),
     bedMoved_(false),
     freshCells_(),
+    buriedCells_(),
+    reclassified_(false),
+    bedCellVolumes_(false),
+    waterVolume_(nullptr),
     solidThreshold_(dict_.getOrDefault<scalar>("solidThreshold", 0)),
     minPocketFraction_
     (
@@ -1459,6 +1464,7 @@ void Foam::immersedBoundary::update()
     }
 
     classify();
+    reclassified_ = true;
     report();
     wallModel_->updateGeometry();
     correctWallDistance();
@@ -1543,7 +1549,7 @@ void Foam::immersedBoundary::initialiseFreshCells(volVectorField& U) const
 }
 
 
-void Foam::immersedBoundary::initialiseFreshCells
+bool Foam::immersedBoundary::initialiseFreshCells
 (
     volVectorField& U,
     volScalarField& alpha,
@@ -1552,11 +1558,17 @@ void Foam::immersedBoundary::initialiseFreshCells
 {
     initialiseFreshCells(U);
 
+    if (!reclassified_)
+    {
+        return false;
+    }
+    reclassified_ = false;
+
     const bool anyFresh = !returnReduce(freshCells_.empty(), andOp<bool>());
     const bool anyBuried = !returnReduce(buriedCells_.empty(), andOp<bool>());
-    if (!anyFresh && !anyBuried)
+    if (!anyFresh && !anyBuried && !bedCellVolumes_)
     {
-        return;
+        return false;
     }
 
     const fvMesh& m = mesh();
@@ -1566,131 +1578,542 @@ void Foam::immersedBoundary::initialiseFreshCells
     const vectorField& Cc = m.cellCentres();
     const scalarField& V = m.V();
     const label nInternal = m.nInternalFaces();
+    const label nBnd = m.nBoundaryFaces();
+
+    // The transport step of the volume fraction starts from the old-time
+    // level (Euler ddt; MULES and isoAdvector alike), so a transfer made on
+    // the current level only is discarded by that step: the fresh cells
+    // then keep the volume fraction they held as solid cells (water
+    // created) and the water of the buried cells leaves the fluid cells
+    // (water lost; v2.0.0, dam break over a mobile bed: +0.6 % and -0.5 %
+    // of the water in 20 s). The old-time level is stored here, before the
+    // first change of the time step, and equals the current level; the
+    // cells changed below are copied to it at the end
+    alpha.oldTime();
     scalarField& a = alpha.primitiveFieldRef();
     scalarField& pr = p_rgh.primitiveFieldRef();
+    DynamicList<label> changed(4*(freshCells_.size() + buriedCells_.size()));
 
-    // The fluid face neighbour with the highest centre (the cell above),
-    // or -1 (processor neighbours are not considered: a bed moves by a
-    // fraction of a cell per step and the cell above is almost always
-    // local)
-    auto fluidAbove = [&](const label celli) -> label
+    // The cells across the processor faces, per boundary face: status,
+    // centre, and the volume fraction and pressure before the transfers
+    labelList neiStatus;
+    syncTools::swapBoundaryCellList(m, status_, neiStatus);
+    pointField neiCc;
+    syncTools::swapBoundaryCellPositions(m, Cc, neiCc);
+    scalarList neiAlpha;
+    syncTools::swapBoundaryCellList(m, a, neiAlpha);
+    scalarList neiP;
+    syncTools::swapBoundaryCellList(m, pr, neiP);
+    bitSet procFace(nBnd);
+    for (const polyPatch& pp : m.boundaryMesh())
     {
-        label best = -1;
-        scalar zBest = -GREAT;
+        if (isA<processorPolyPatch>(pp))
+        {
+            procFace.set(labelRange(pp.start() - nInternal, pp.size()));
+        }
+    }
+
+    // Water volume of the cells before (Vo) and after (Vn) the
+    // re-classification: the mesh volume in fluid cells, zero in solid
+    // cells; with bedCellVolumes the lowest fluid cell of a bed column
+    // reaches down to the bed elevation, so that every movement of the bed
+    // changes it
+    scalarField f;
+    calcWaterVolume(f);
+    const scalarField Vn(f*V);
+    scalarField Vo(Vn);
+    if (bedCellVolumes_)
+    {
+        Vo = waterVolume_->primitiveField()*V;
+    }
+    else
+    {
+        for (const label celli : freshCells_)
+        {
+            Vo[celli] = 0;
+        }
+        for (const label celli : buriedCells_)
+        {
+            Vo[celli] = V[celli];
+        }
+    }
+    DynamicList<label> fresh(freshCells_.size());
+    DynamicList<label> buried(buriedCells_.size());
+
+    // Water that each cell has too much (> 0) or too little (< 0) after the
+    // re-classification: its water before less its water after
+    scalarField excess(m.nCells(), Zero);
+    scalar waterBefore = 0;
+    forAll(status_, celli)
+    {
+        if (Vo[celli] > 0 && Vn[celli] <= 0)
+        {
+            buried.push_back(celli);
+            excess[celli] = max(a[celli], scalar(0))*Vo[celli];
+        }
+        else if (Vo[celli] > 0)
+        {
+            excess[celli] = a[celli]*Vo[celli];
+        }
+        else if (Vn[celli] > 0)
+        {
+            fresh.push_back(celli);
+        }
+        waterBefore += excess[celli];
+    }
+
+    // A face neighbour: a cell of this processor (cell >= 0) or the cell
+    // across a processor face (bFace >= 0, index of the boundary face)
+    struct link
+    {
+        label cell = -1;
+        label bFace = -1;
+
+        bool good() const
+        {
+            return cell >= 0 || bFace >= 0;
+        }
+    };
+
+    // The non-solid face neighbour with the highest (sign 1) or the lowest
+    // (sign -1) centre; with 'strict' only a neighbour that lies above
+    // (below) the centre of the cell by more than a round-off counts
+    auto vertical = [&]
+    (
+        const label celli,
+        const scalar sign,
+        const bool strict
+    ) -> link
+    {
+        link best;
+        scalar zBest =
+        (
+            strict
+          ? sign*Cc[celli].z() + 1e-6*Foam::cbrt(V[celli])
+          : -GREAT
+        );
         for (const label facei : cells[celli])
         {
-            if (facei >= nInternal)
+            if (facei < nInternal)
             {
-                continue;
+                const label other =
+                    (own[facei] == celli ? nei[facei] : own[facei]);
+                if (status_[other] != SOLID && sign*Cc[other].z() > zBest)
+                {
+                    zBest = sign*Cc[other].z();
+                    best.cell = other;
+                    best.bFace = -1;
+                }
             }
-            const label other = (own[facei] == celli ? nei[facei] : own[facei]);
-            if (status_[other] != SOLID && Cc[other].z() > zBest)
+            else
             {
-                zBest = Cc[other].z();
-                best = other;
+                const label bFacei = facei - nInternal;
+                if
+                (
+                    procFace.test(bFacei)
+                 && neiStatus[bFacei] != SOLID
+                 && sign*neiCc[bFacei].z() > zBest
+                )
+                {
+                    zBest = sign*neiCc[bFacei].z();
+                    best.cell = -1;
+                    best.bFace = bFacei;
+                }
             }
         }
         return best;
     };
 
-    // Fresh cells: volume fraction and pressure of the cell above (or of
-    // any fluid neighbour). The water filling a fresh cell is drawn from
-    // the top of the water column above it (an eroding bed lowers the free
-    // surface); without the draw every cell the bed uncovers created water,
-    // and a cell flipping between buried and fresh created it each cycle
-    label nNoNeighbour = 0;
+    // Volumes in transit to the neighbour processors, per boundary face:
+    // water to be placed above (push), water to be removed that is still
+    // on its way to the top of its column (climb) and on its way down
+    // from the top (take)
+    scalarField sendPush(nBnd, Zero);
+    scalarField sendClimb(nBnd, Zero);
+    scalarField sendTake(nBnd, Zero);
+    const label maxHops = 100000;
     scalar drawn = 0;
     scalar shortfall = 0;
-    for (const label celli : freshCells_)
+    scalar moved = 0;
+    scalar lost = 0;
+
+    // Place the water v [m3] in the first cells with room, upwards from
+    // celli (in celli itself first if 'here')
+    auto push = [&](label celli, scalar v, const bool here)
     {
-        const label above = fluidAbove(celli);
-        if (above < 0)
+        for (label hop = 0; hop < maxHops && v > 0; ++hop)
         {
-            ++nNoNeighbour;
-            continue;
-        }
-        a[celli] = a[above];
-        pr[celli] = pr[above];
-
-        scalar need = a[celli]*V[celli];
-        if (need <= 0)
-        {
-            continue;
-        }
-
-        // The column above, bottom-up
-        DynamicList<label> column;
-        label cur = celli;
-        for (label climb = 0; climb < 1000; ++climb)
-        {
-            const label up = fluidAbove(cur);
-            if (up < 0 || Cc[up].z() <= Cc[cur].z())
+            if (hop > 0 || here)
+            {
+                const scalar t =
+                    min(v, max(scalar(1) - a[celli], scalar(0))*Vn[celli]);
+                if (t > 0)
+                {
+                    a[celli] += t/Vn[celli];
+                    v -= t;
+                    moved += t;
+                    changed.push_back(celli);
+                }
+                if (v <= 0)
+                {
+                    break;
+                }
+            }
+            const link up = vertical(celli, 1, true);
+            if (!up.good())
             {
                 break;
             }
-            column.push_back(up);
-            cur = up;
+            if (up.bFace >= 0)
+            {
+                sendPush[up.bFace] += v;
+                return;
+            }
+            celli = up.cell;
         }
+        lost += max(v, scalar(0));
+    };
 
-        // Take the water from the top of the column down
-        for (label k = column.size() - 1; k >= 0 && need > 0; --k)
+    // Remove the water v [m3] from celli and the cells below it, top first
+    auto take = [&](label celli, scalar v)
+    {
+        for (label hop = 0; hop < maxHops && v > 0; ++hop)
         {
-            const label c = column[k];
-            const scalar take = min(max(a[c], scalar(0))*V[c], need);
-            a[c] -= take/V[c];
-            need -= take;
-            drawn += take;
+            const scalar t = min(v, max(a[celli], scalar(0))*Vn[celli]);
+            if (t > 0)
+            {
+                a[celli] -= t/Vn[celli];
+                v -= t;
+                drawn += t;
+                changed.push_back(celli);
+            }
+            if (v <= 0)
+            {
+                break;
+            }
+            const link down = vertical(celli, -1, true);
+            if (!down.good())
+            {
+                break;
+            }
+            if (down.bFace >= 0)
+            {
+                sendTake[down.bFace] += v;
+                return;
+            }
+            celli = down.cell;
         }
-        shortfall += need;
+        shortfall += max(v, scalar(0));
+    };
+
+    // The water v [m3] that fills a fresh cell is removed from the top of
+    // its column: climb from celli to the top, then take on the way down.
+    // A fresh cell with no cell above it (start) keeps water that is
+    // removed nowhere (not found)
+    auto climb = [&](label celli, const scalar v, const bool start)
+    {
+        for (label hop = 0; hop < maxHops; ++hop)
+        {
+            const link up = vertical(celli, 1, true);
+            if (!up.good())
+            {
+                if (start && hop == 0)
+                {
+                    shortfall += v;
+                }
+                else
+                {
+                    take(celli, v);
+                }
+                return;
+            }
+            if (up.bFace >= 0)
+            {
+                sendClimb[up.bFace] += v;
+                return;
+            }
+            celli = up.cell;
+        }
+        shortfall += v;
+    };
+
+    // Fresh cells: volume fraction and pressure of the cell above (or of
+    // the highest fluid neighbour), from the top down, so that a fresh
+    // cell below another fresh cell takes the value that one has just
+    // received and not the value it held as a solid cell. A fresh cell
+    // without a fluid neighbour starts dry. The values a fresh cell held
+    // as a solid cell are overwritten before any water is moved: they are
+    // not water (taking from them created water, fsBedTransfer 2026-12-15)
+    labelList freshOrder(fresh);
+    std::stable_sort
+    (
+        freshOrder.begin(),
+        freshOrder.end(),
+        [&](const label x, const label y) { return Cc[x].z() > Cc[y].z(); }
+    );
+    label nNoNeighbour = 0;
+    forAll(freshOrder, i)
+    {
+        const label celli = freshOrder[i];
+        const link nb = vertical(celli, 1, false);
+        if (nb.cell >= 0)
+        {
+            a[celli] = max(a[nb.cell], scalar(0));
+            pr[celli] = pr[nb.cell];
+        }
+        else if (nb.bFace >= 0)
+        {
+            a[celli] = max(neiAlpha[nb.bFace], scalar(0));
+            pr[celli] = neiP[nb.bFace];
+        }
+        else
+        {
+            ++nNoNeighbour;
+            a[celli] = 0;
+        }
+        changed.push_back(celli);
+    }
+    forAll(excess, celli)
+    {
+        excess[celli] -= a[celli]*Vn[celli];
+    }
+
+    // Bed columns (bedCellVolumes): the water of a column is kept as a
+    // whole. The excesses of its cells are added up; what remains is the
+    // water the bed has displaced since the last classification, alpha A
+    // (z_b - z_b,old), also when cells changed between solid and fluid.
+    // It is placed from the lowest fluid cell of the column upwards or
+    // removed from its top. Columns with solid cells above the bed (an
+    // immersed solid) are left to the treatment by cells below
+    if (bedCellVolumes_)
+    {
+        const scalarField zb(bed_->cellBedElevation());
+        scalarField clean(m.nCells(), scalar(1));
+        scalarField zMin(m.nCells(), GREAT);
+        forAll(status_, celli)
+        {
+            if (status_[celli] != SOLID)
+            {
+                zMin[celli] = Cc[celli].z();
+            }
+            else if
+            (
+                Cc[celli].z() - zb[celli]
+              > 2*max(solidThreshold_, scalar(1e-5))*Foam::cbrt(V[celli])
+            )
+            {
+                clean[celli] = 0;
+            }
+        }
+        bed_->columnMin(clean);
+        bed_->columnMin(zMin);
+
+        scalarField net(m.nCells(), Zero);
+        scalarField Vlow(m.nCells(), Zero);
+        forAll(status_, celli)
+        {
+            if (clean[celli] > 0.5 && zMin[celli] < 0.5*GREAT)
+            {
+                net[celli] = excess[celli];
+                excess[celli] = 0;
+                if
+                (
+                    status_[celli] != SOLID
+                 && Cc[celli].z()
+                  < zMin[celli] + 1e-3*Foam::cbrt(V[celli])
+                )
+                {
+                    Vlow[celli] = V[celli];
+                }
+            }
+        }
+        scalarField sumVlow(Vlow);
+        bed_->columnSum(net);
+        bed_->columnSum(sumVlow);
+        forAll(status_, celli)
+        {
+            if (Vlow[celli] > 0)
+            {
+                const scalar v = net[celli]*Vlow[celli]/sumVlow[celli];
+                if (v > 0)
+                {
+                    push(celli, v, true);
+                }
+                else if (v < 0)
+                {
+                    climb(celli, -v, false);
+                }
+            }
+        }
+    }
+
+    // The water filling the fresh cells is drawn from the top of the water
+    // column above them (an eroding bed lowers the free surface); without
+    // the draw every cell the bed uncovers created water, and a cell
+    // flipping between buried and fresh created it each cycle
+    for (const label celli : freshOrder)
+    {
+        if (excess[celli] < 0)
+        {
+            climb(celli, -excess[celli], true);
+            excess[celli] = 0;
+        }
     }
 
     // Buried cells: their water goes up the column to the first cells with
     // room (a bed rising under water displaces it to the free surface)
-    scalar moved = 0;
-    scalar lost = 0;
-    for (const label celli : buriedCells_)
+    for (const label celli : buried)
     {
-        scalar water = a[celli]*V[celli];
-        if (water <= 0)
+        if (excess[celli] > 0)
         {
-            continue;
+            push(celli, excess[celli], false);
+            excess[celli] = 0;
         }
-        label cur = celli;
-        for (label climb = 0; climb < 1000 && water > 0; ++climb)
-        {
-            const label above = fluidAbove(cur);
-            if (above < 0 || Cc[above].z() <= Cc[cur].z())
-            {
-                break;
-            }
-            const scalar room = max(scalar(1) - a[above], scalar(0))*V[above];
-            const scalar take = min(water, room);
-            a[above] += take/V[above];
-            moved += take;
-            water -= take;
-            cur = above;
-        }
-        lost += water;
     }
 
+    // Cells that stay fluid and whose water volume changed (bedCellVolumes,
+    // columns with an immersed solid)
+    if (bedCellVolumes_)
+    {
+        forAll(excess, celli)
+        {
+            if (excess[celli] > 0)
+            {
+                push(celli, excess[celli], true);
+            }
+            else if (excess[celli] < 0)
+            {
+                climb(celli, -excess[celli], false);
+            }
+        }
+    }
+
+    // Volumes that reached a processor boundary continue on the neighbour
+    // processor, in rounds until nothing is in transit. Every processor
+    // takes part in every round
+    label nRounds = 0;
+    for (; nRounds < 1000; ++nRounds)
+    {
+        const bool inTransit =
+            gMax(sendPush) > 0 || gMax(sendClimb) > 0 || gMax(sendTake) > 0;
+        if (!inTransit)
+        {
+            break;
+        }
+
+        syncTools::swapBoundaryFaceList(m, sendPush);
+        syncTools::swapBoundaryFaceList(m, sendClimb);
+        syncTools::swapBoundaryFaceList(m, sendTake);
+        const scalarField recvPush(sendPush);
+        const scalarField recvClimb(sendClimb);
+        const scalarField recvTake(sendTake);
+        sendPush = Zero;
+        sendClimb = Zero;
+        sendTake = Zero;
+
+        for (const polyPatch& pp : m.boundaryMesh())
+        {
+            if (!isA<processorPolyPatch>(pp))
+            {
+                continue;
+            }
+            const labelUList& fc = pp.faceCells();
+            forAll(fc, i)
+            {
+                const label bFacei = pp.start() - nInternal + i;
+                if (recvPush[bFacei] > 0)
+                {
+                    push(fc[i], recvPush[bFacei], true);
+                }
+                if (recvClimb[bFacei] > 0)
+                {
+                    climb(fc[i], recvClimb[bFacei], false);
+                }
+                if (recvTake[bFacei] > 0)
+                {
+                    take(fc[i], recvTake[bFacei]);
+                }
+            }
+        }
+    }
+    lost += sum(sendPush);
+    shortfall += sum(sendClimb) + sum(sendTake);
+
+    // The same values on the old-time level (no access-time update: the
+    // old-time field itself is changed, not a new time level stored)
+    {
+        scalarField& a0 = alpha.oldTime().primitiveFieldRef(false);
+        for (const label celli : changed)
+        {
+            a0[celli] = a[celli];
+        }
+    }
+
+    // Balance of the transfers: the water in the fluid cells after them
+    // against the water before; the difference is the water not found
+    // minus the water lost, and anything beyond that is an error
+    scalar waterAfter = 0;
+    forAll(status_, celli)
+    {
+        waterAfter += a[celli]*Vn[celli];
+    }
+    if (bedCellVolumes_)
+    {
+        waterVolume_->primitiveFieldRef() = f;
+        waterVolume_->correctBoundaryConditions();
+    }
+    reduce(waterBefore, sumOp<scalar>());
+    reduce(waterAfter, sumOp<scalar>());
     reduce(moved, sumOp<scalar>());
     reduce(lost, sumOp<scalar>());
     reduce(drawn, sumOp<scalar>());
     reduce(shortfall, sumOp<scalar>());
     reduce(nNoNeighbour, sumOp<label>());
-    Info<< "Immersed boundary: " << returnReduce(freshCells_.size(), sumOp<label>())
+    const scalar balanceError = (waterAfter - waterBefore) - (shortfall - lost);
+    static scalar sumShortfall = 0;
+    static scalar sumLost = 0;
+    static scalar sumBalanceError = 0;
+    sumShortfall += shortfall;
+    sumLost += lost;
+    sumBalanceError += balanceError;
+
+    Info<< "Immersed boundary: " << returnReduce(fresh.size(), sumOp<label>())
         << " fresh cells took the volume fraction of the cell above ("
         << nNoNeighbour << " without a fluid neighbour; " << drawn
         << " m3 drawn from the column above, " << shortfall
         << " m3 not found), "
-        << returnReduce(buriedCells_.size(), sumOp<label>())
+        << returnReduce(buried.size(), sumOp<label>())
         << " buried cells moved " << moved << " m3 of water up, lost "
-        << lost << " m3" << endl;
+        << lost << " m3" << nl
+        << "Immersed boundary: water transfer balance: fluid cells "
+        << waterBefore << " -> " << waterAfter << " m3, error "
+        << balanceError << " m3 in " << nRounds
+        << " processor exchanges; cumulative: not found " << sumShortfall
+        << ", lost " << sumLost << ", error " << sumBalanceError << " m3"
+        << endl;
+
+    // Water not found or lost is a conservation error of the step
+    static label nWarnings = 0;
+    if ((shortfall > SMALL || lost > SMALL) && nWarnings < 5)
+    {
+        ++nWarnings;
+        WarningInFunction
+            << "Water transfer of the cells that changed between solid and"
+            << " fluid is incomplete: " << shortfall << " m3 not found (water"
+            << " created), " << lost << " m3 lost." << nl
+            << "    A fresh cell with no fluid cell above it (under an"
+            << " immersed solid) keeps water that is removed nowhere; water"
+            << " is lost if the column above a buried cell is full."
+            << (nWarnings == 5 ? "\n    Further warnings are suppressed." : "")
+            << endl;
+    }
 
     // The boundary of alpha is evaluated here; that of p_rgh is left to
     // the pressure solve (a fixedFluxPressure patch cannot be evaluated
     // before the gradient of the step is set, pier run 2026-10-29)
     alpha.correctBoundaryConditions();
+
+    return returnReduce(!changed.empty(), orOp<bool>());
 }
 
 
@@ -1703,12 +2126,200 @@ Foam::scalar Foam::immersedBoundary::fluidVolume
     scalar vol = 0;
     forAll(status_, celli)
     {
-        if (status_[celli] != SOLID)
+        if (bedCellVolumes_)
+        {
+            vol += alpha[celli]*(*waterVolume_)[celli]*V[celli];
+        }
+        else if (status_[celli] != SOLID)
         {
             vol += alpha[celli]*V[celli];
         }
     }
     return returnReduce(vol, sumOp<scalar>());
+}
+
+
+void Foam::immersedBoundary::calcWaterVolume(scalarField& f) const
+{
+    const fvMesh& m = mesh();
+
+    f.resize(m.nCells());
+    forAll(f, celli)
+    {
+        f[celli] = (status_[celli] != SOLID ? 1 : 0);
+    }
+
+    if (!bedCellVolumes_)
+    {
+        return;
+    }
+
+    const scalarField zb(bed_->cellBedElevation());
+    const cellList& cells = m.cells();
+    const faceList& faces = m.faces();
+    const pointField& points = m.points();
+    const labelUList& own = m.owner();
+    const labelUList& nei = m.neighbour();
+    const vectorField& Cc = m.cellCentres();
+    const label nInternal = m.nInternalFaces();
+
+    labelList neiStatus;
+    syncTools::swapBoundaryCellList(m, status_, neiStatus);
+    pointField neiCc;
+    syncTools::swapBoundaryCellPositions(m, Cc, neiCc);
+
+    forAll(f, celli)
+    {
+        if (status_[celli] == SOLID)
+        {
+            continue;
+        }
+
+        // Vertical extent of the cell; cells far above the bed need none
+        scalar zLow = GREAT;
+        scalar zHigh = -GREAT;
+        for (const label facei : cells[celli])
+        {
+            for (const label pointi : faces[facei])
+            {
+                zLow = min(zLow, points[pointi].z());
+                zHigh = max(zHigh, points[pointi].z());
+            }
+        }
+        const scalar h = zHigh - zLow;
+        const scalar tol = 2*max(solidThreshold_, scalar(1e-5))*h;
+
+        // The lowest fluid cell of the column: the cell below it is solid
+        // because its centre lies below the bed, or the mesh ends below it
+        bool cellBelow = false;
+        bool onBed = false;
+        for (const label facei : cells[celli])
+        {
+            label st = -1;
+            scalar z = GREAT;
+            if (facei < nInternal)
+            {
+                const label other =
+                    (own[facei] == celli ? nei[facei] : own[facei]);
+                st = status_[other];
+                z = Cc[other].z();
+            }
+            else
+            {
+                const label patchi = m.boundaryMesh().whichPatch(facei);
+                if (!isA<processorPolyPatch>(m.boundaryMesh()[patchi]))
+                {
+                    continue;
+                }
+                st = neiStatus[facei - nInternal];
+                z = neiCc[facei - nInternal].z();
+            }
+            if (z < Cc[celli].z() - 1e-3*h)
+            {
+                cellBelow = true;
+                if (st == SOLID && z <= zb[celli] + tol)
+                {
+                    onBed = true;
+                }
+            }
+        }
+        if (!cellBelow && zb[celli] > zLow)
+        {
+            onBed = true;
+        }
+        if (onBed)
+        {
+            f[celli] = max((zHigh - zb[celli])/h, scalar(0.1));
+        }
+    }
+}
+
+
+void Foam::immersedBoundary::useBedCellVolumes()
+{
+    if (!bed_ || cutFaces_ || !bed_->cellBedElevation())
+    {
+        FatalErrorInFunction
+            << "The water volume of the cells at the bed needs a height-field"
+            << " bed without cut faces" << exit(FatalError);
+    }
+    bedCellVolumes_ = true;
+
+    // A restarted run reads the volumes the transport equation used before;
+    // a bed that has moved since then is taken into account at the first
+    // time step (the bed state is newer than the last classification)
+    waterVolume_.reset
+    (
+        new volScalarField
+        (
+            IOobject
+            (
+                "ibWaterVolume",
+                mesh().time().timeName(),
+                mesh(),
+                IOobject::READ_IF_PRESENT,
+                IOobject::AUTO_WRITE
+            ),
+            mesh(),
+            dimensionedScalar(dimless, scalar(-1)),
+            fvPatchFieldBase::zeroGradientType()
+        )
+    );
+    if (gMin(waterVolume_->primitiveField()) < -0.5)
+    {
+        calcWaterVolume(waterVolume_->primitiveFieldRef());
+        waterVolume_->correctBoundaryConditions();
+    }
+    else
+    {
+        Info<< "Immersed boundary: water volume of the cells restored from time "
+            << mesh().time().timeName() << endl;
+        reclassified_ = true;
+    }
+
+    scalarField f;
+    calcWaterVolume(f);
+    label n = 0;
+    scalar fMin = 1;
+    scalar fMax = 1;
+    for (const scalar fi : f)
+    {
+        if (fi > 0 && mag(fi - 1) > 1e-6)
+        {
+            ++n;
+            fMin = min(fMin, fi);
+            fMax = max(fMax, fi);
+        }
+    }
+    reduce(n, sumOp<label>());
+    reduce(fMin, minOp<scalar>());
+    reduce(fMax, maxOp<scalar>());
+    Info<< "Immersed boundary: the cells at the bed hold water down to the bed"
+        << " elevation: " << n << " cells, " << fMin << " to " << fMax
+        << " of the mesh volume" << endl;
+}
+
+
+Foam::tmp<Foam::volScalarField> Foam::immersedBoundary::transportVolume() const
+{
+    auto tf = volScalarField::New
+    (
+        "ibTransportVolume",
+        mesh(),
+        dimensionedScalar(dimless, scalar(1)),
+        fvPatchFieldBase::zeroGradientType()
+    );
+    scalarField& f = tf.ref().primitiveFieldRef();
+    const scalarField& w = waterVolume_->primitiveField();
+    forAll(f, celli)
+    {
+        if (w[celli] > 0)
+        {
+            f[celli] = w[celli];
+        }
+    }
+    tf.ref().correctBoundaryConditions();
+    return tf;
 }
 
 

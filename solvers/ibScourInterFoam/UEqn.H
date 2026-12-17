@@ -66,6 +66,21 @@ tmp<fvVectorMatrix> tUEqn
 );
 fvVectorMatrix& UEqn = tUEqn.ref();
 
+// Cells at the bed whose water volume is the fraction f of the mesh volume
+// (bedCellVolumes): the mass balance reads f d(rho)/dt + div(rhoPhi) = 0,
+// so ddt(rho, U) + div(rhoPhi, U) holds the spurious source
+// (1 - f) d(rho)/dt U while the water surface passes such a cell
+if (ib.bedCellVolumes())
+{
+    UEqn -=
+        fvm::Sp
+        (
+            (scalar(1) - ib.transportVolume())
+           *(rho - rho.oldTime())/runTime.deltaT(),
+            U
+        );
+}
+
 // Cut faces: diffusion through the open part of the faces only
 ib.scaleCutDiffusion(UEqn, muEff);
 

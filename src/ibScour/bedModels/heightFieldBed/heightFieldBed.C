@@ -119,6 +119,46 @@ Foam::List<Type> Foam::heightFieldBed::columnValues
 }
 
 
+template<class CombineOp>
+void Foam::heightFieldBed::columnCombine
+(
+    scalarField& cellValues,
+    const CombineOp& cop,
+    const scalar nullValue
+) const
+{
+    // Cells -> columns known to this processor -> owners of the floor faces
+    const mapDistribute& map = *columnMap_;
+    List<scalar> col(map.constructSize(), nullValue);
+    forAll(cellValues, celli)
+    {
+        cop(col[cellColumn_[celli]], cellValues[celli]);
+    }
+
+    mapDistributeBase::distribute
+    (
+        UPstream::commsTypes::nonBlocking,
+        List<labelPair>(),
+        sediment_.aMesh().nFaces(),
+        map.constructMap(),
+        map.constructHasFlip(),
+        map.subMap(),
+        map.subHasFlip(),
+        col,
+        nullValue,
+        cop,
+        flipOp()
+    );
+
+    // ... and back to the cells
+    const List<scalar> values(columnValues<scalar>(col));
+    forAll(cellValues, celli)
+    {
+        cellValues[celli] = values[cellColumn_[celli]];
+    }
+}
+
+
 void Foam::heightFieldBed::collectShearStress(const immersedBoundary& ib)
 {
     const labelList& ibc = ib.ibCells();
@@ -540,6 +580,34 @@ void Foam::heightFieldBed::cellDistance
         distance[celli] = (C[celli].z() - zCol[col])/norm;
         normal[celli] = vector(-g.x(), -g.y(), 1)/norm;
     }
+}
+
+
+Foam::tmp<Foam::scalarField> Foam::heightFieldBed::cellBedElevation() const
+{
+    const List<scalar> zCol
+    (
+        columnValues<scalar>(sediment_.zb().primitiveField())
+    );
+    auto tz = tmp<scalarField>::New(mesh_.nCells());
+    scalarField& z = tz.ref();
+    forAll(z, celli)
+    {
+        z[celli] = zCol[cellColumn_[celli]];
+    }
+    return tz;
+}
+
+
+void Foam::heightFieldBed::columnSum(scalarField& cellValues) const
+{
+    columnCombine(cellValues, plusEqOp<scalar>(), scalar(0));
+}
+
+
+void Foam::heightFieldBed::columnMin(scalarField& cellValues) const
+{
+    columnCombine(cellValues, minEqOp<scalar>(), GREAT);
 }
 
 

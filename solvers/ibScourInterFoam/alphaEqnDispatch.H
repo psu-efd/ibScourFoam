@@ -25,13 +25,19 @@ License
 
 Description
     Select the volume-fraction scheme: the stock MULES equation of
-    interFoam (alphaEqn.H of $FOAM_SOLVERS/multiphase/VoF) or isoAdvector.
+    interFoam (alphaEqn.H of $FOAM_SOLVERS/multiphase/VoF), the same equation
+    with the water volume of the cells at the bed (alphaEqnBedVolume.H, with
+    bedCellVolumes) or isoAdvector.
 
 \*---------------------------------------------------------------------------*/
 
 if (useIsoAdvector)
 {
     #include "alphaEqnIso.H"
+}
+else if (ib.bedCellVolumes())
+{
+    #include "alphaEqnBedVolume.H"
 }
 else
 {

@@ -1,0 +1,41 @@
+#!/bin/bash
+# fsBedTransfer: water transfer of the cells that change between solid and
+# fluid. Still water over a mound that emerges from the water and a submerged
+# pit, both steeper than the angle of repose; the sand slide moves the bed by
+# several cells in 1 s. Pass: the residual of the water balance logged by the
+# solver stays below 1e-9 of the volume at every step and nothing is reported
+# as not found or lost. Serial, about a minute. Usage: ./Allrun [MULES|isoAdvector]
+# NP=8 ./Allrun runs on 8 ranks, split along the vertical, so that the water
+# is transferred across processor boundaries; METHOD=scotch splits with scotch.
+cd "${0%/*}" || exit 1
+scheme=${1:-MULES}
+NP=${NP:-1}
+METHOD=${METHOD:-simple}
+rm -rf 0 [1-9]* 0.[0-9]* log.* postProcessing processor* \
+    system/decomposeParDict system/finite-area/faMeshDefinition
+cp -r 0.orig 0
+sed -i "s/^\(\s*alphaScheme\s*\)[A-Za-z]*;/\1$scheme;/" system/fvSolution
+blockMesh > log.blockMesh 2>&1 || { echo "blockMesh failed"; exit 1; }
+setFields > log.setFields 2>&1 || { echo "setFields failed"; exit 1; }
+if [ "$NP" -gt 1 ]
+then
+    cat > system/decomposeParDict <<EOF
+FoamFile { version 2.0; format ascii; class dictionary; object decomposeParDict; }
+numberOfSubdomains $NP;
+method          $METHOD;
+simpleCoeffs    { n (1 1 $NP); }
+EOF
+    cat > system/finite-area/faMeshDefinition <<EOF
+FoamFile { version 2.0; format ascii; class dictionary; object faMeshDefinition; }
+polyMeshPatches ( bottom );
+boundary        { }
+EOF
+    run="mpirun -np $NP ${IBS_MPI_BIND:---map-by core --bind-to core}"
+    decomposePar -no-finite-area > log.decomposePar 2>&1 || { echo "decomposePar failed"; exit 1; }
+    $run makeFaMesh -parallel > log.makeFaMesh 2>&1 || { echo "makeFaMesh failed"; exit 1; }
+    $run ibScourInterFoam -parallel > log.ibScourInterFoam 2>&1
+    rm -f system/decomposeParDict system/finite-area/faMeshDefinition
+else
+    ibScourInterFoam > log.ibScourInterFoam 2>&1
+fi
+python3 check.py

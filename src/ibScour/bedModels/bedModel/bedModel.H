@@ -140,6 +140,27 @@ public:
         //- boundary. Not implemented by default.
         virtual tmp<scalarField> pointLevel() const;
 
+        //- Bed elevation [m] at the plan position of every cell, the value
+        //- the cells are classified with; default: invalid tmp
+        virtual tmp<scalarField> cellBedElevation() const
+        {
+            return tmp<scalarField>();
+        }
+
+        //- Replace the value of every cell by the sum over the cells of its
+        //- bed column, on all processors (collective)
+        virtual void columnSum(scalarField& cellValues) const
+        {
+            NotImplemented;
+        }
+
+        //- Replace the value of every cell by the minimum over the cells of
+        //- its bed column, on all processors (collective)
+        virtual void columnMin(scalarField& cellValues) const
+        {
+            NotImplemented;
+        }
+
         //- Advance the bed over the flow time step dt [s] using the wall
         //- shear stress of the IB cells. Returns true when the bed has moved
         //- enough since the last classification to require a new one.

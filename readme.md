@@ -28,7 +28,7 @@ This is version 2. It replaces the original `ibScourFoam` solver (OpenFOAM v5.x 
 * **Bed model.** Exner equation on a finite-area mesh of the bed; bed load of Engelund-Fredsoe (with the slope-corrected critical Shields number of Roulund et al. 2005), Meyer-Peter-Mueller or van Rijn (1984); gravitational transport (Koch-Flokstra, Talmon); bed-load adaptation length; sand slide at the angle of repose; non-erodible floors; adaptive morphological factor; volume balance reported every step.
 * **Suspended load.** Advection-diffusion of the concentration with settling, and bed exchange by a reference concentration (Zyserman-Fredsoe, van Rijn) in immersed-boundary cells (`libsuspendedSediment` for the body-fitted bed).
 * **Body-fitted bed.** The `deformingBed` function object solves the same bed model on a wall patch of a deforming mesh (layered column motion), for comparison with the immersed bed.
-* **Free surface.** Wave inlet/outlet condition for the volume fraction (`waveAlphaInletOutlet`).
+* **Free surface.** The water above a moving bed is conserved: the lowest fluid cell of each bed column holds water down to the bed elevation, and the water that the bed displaces stays in its column (`bedCellVolumes`, see `tests/freeSurface/README.md`); the solver logs the water balance every step. Wave inlet/outlet condition for the volume fraction (`waveAlphaInletOutlet`).
 
 ## Requirements and build
 

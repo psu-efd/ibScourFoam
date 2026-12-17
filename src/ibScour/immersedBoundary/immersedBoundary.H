@@ -212,6 +212,18 @@ private:
         //- classification (buried by the bed or entered by a body)
         labelList buriedCells_;
 
+        //- The cells were classified again since the last transfer of water
+        mutable bool reclassified_;
+
+        //- The fluid cells at the bed hold water down to the bed elevation
+        //- (useBedCellVolumes)
+        bool bedCellVolumes_;
+
+        //- Water volume of the cells as a fraction of the mesh volume
+        //- (bedCellVolumes): 0 in solid cells, (z_top - z_b)/(z_top -
+        //- z_bottom) in the lowest fluid cell of a bed column, 1 elsewhere
+        mutable autoPtr<volScalarField> waterVolume_;
+
         //- Cells whose centre is closer than solidThreshold*h to a solid
         //- surface are treated as solid (default 0: a cell is solid when
         //- its centre is inside a solid, to a round-off tolerance). The
@@ -388,6 +400,10 @@ private:
 
         //- Distances, normals and status of all cells
         void classify();
+
+        //- Water volume of the cells as a fraction of the mesh volume for
+        //- the present classification (see waterVolume_)
+        void calcWaterVolume(scalarField& f) const;
 
         //- Make isolated fluid pockets solid
         void removeFluidPockets();
@@ -649,10 +665,21 @@ public:
 
             //- Two-phase variant: the fresh cells also take the volume
             //- fraction and the piezometric pressure of the fluid cells
-            //- next to them, and the water of the cells that became
-            //- solid (alpha V) is moved to the fluid cell above them
-            //- (what does not fit is reported as lost)
-            void initialiseFreshCells
+            //- next to them; the water that fills them is drawn from the
+            //- top of the water column above, and the water of the cells
+            //- that became solid (alpha V) is moved up that column (what
+            //- is not found or does not fit is reported). The transfers
+            //- are made on the current and on the old-time level of
+            //- alpha, from which the transport step starts. A column is
+            //- followed across processor boundaries, and the water in
+            //- the fluid cells before and after the transfers is
+            //- compared and logged. With bedCellVolumes the water of
+            //- every bed column is kept as a whole: only the water the
+            //- bed displaces moves, and a cell that changes between
+            //- solid and fluid moves none. Returns true if alpha was
+            //- changed; the caller then makes the old-time density
+            //- consistent with it.
+            bool initialiseFreshCells
             (
                 volVectorField& U,
                 volScalarField& alpha,
@@ -791,6 +818,26 @@ public:
             //- Volume of the phase alpha in the non-solid cells [m3] (the
             //- solid cells carry the ghost extension of correctSolidAlpha)
             scalar fluidVolume(const volScalarField& alpha) const;
+
+            //- Let the lowest fluid cell of every bed column hold water
+            //- down to the bed elevation instead of to its lower face
+            //- (two-phase solver, height-field bed without cut faces).
+            //- The volume-fraction equation must then be solved with
+            //- transportVolume()
+            void useBedCellVolumes();
+
+            //- The cells at the bed hold water down to the bed elevation
+            bool bedCellVolumes() const noexcept
+            {
+                return bedCellVolumes_;
+            }
+
+            //- Water volume of the cells as a fraction of the mesh volume
+            //- for the volume-fraction equation. Solid cells hold no
+            //- water but are given 1 here, because the equation is also
+            //- assembled for them and divides by this volume
+            //- (bedCellVolumes() must be true)
+            tmp<volScalarField> transportVolume() const;
 
             //- alpha with the solid cells set to zero (a field for
             //- function objects that integrate alpha, e.g. interfaceHeight)

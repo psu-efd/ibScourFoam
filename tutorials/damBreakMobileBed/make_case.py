@@ -85,6 +85,25 @@ def ncells(length: float, d: float) -> int:
     return max(1, round(length / d))
 
 
+def z_layers(a: argparse.Namespace) -> tuple[int, int]:
+    """Cells of the uniform layers (rigid floor to z_fine) and of the graded layers above."""
+    L, r = TOP - a.z_fine, a.dz_top / a.dz
+    return ncells(a.z_fine, a.dz), (max(2, math.ceil(L * math.log(r) / (a.dz_top - a.dz)))
+                                    if r > 1 else ncells(L, a.dz))
+
+
+def z_faces(a: argparse.Namespace) -> list[float]:
+    """Levels of the horizontal cell faces above the rigid floor, as blockMesh grades them."""
+    nzf, nzt = z_layers(a)
+    L = TOP - a.z_fine
+    q = (a.dz_top / a.dz) ** (1 / (nzt - 1))
+    d0 = L / nzt if abs(q - 1) < 1e-12 else L * (q - 1) / (q ** nzt - 1)
+    z = [i * a.z_fine / nzf for i in range(nzf + 1)]
+    for i in range(nzt):
+        z.append(z[-1] + d0 * q ** i)
+    return z
+
+
 def block_mesh(a: argparse.Namespace) -> tuple[str, int]:
     """Multi-block mesh: x intervals x y bands, dam blocks and the tank band."""
     xs = [TANK[0], TANK[1], SAND_X[0], DAM[0], DAM[1], SAND_X[1], X_END]
@@ -108,12 +127,11 @@ def block_mesh(a: argparse.Namespace) -> tuple[str, int]:
 
     # z: 2 cells below the rigid floor, uniform dz to z_fine, graded to TOP
     nzb = 2
-    nzf = ncells(a.z_fine, a.dz)
+    nzf, nzt = z_layers(a)
     dz_top = a.dz_top
     # geometric cells from dz to dz_top over TOP - z_fine
     L = TOP - a.z_fine
     r = dz_top / a.dz
-    nzt = max(2, math.ceil(L * math.log(r) / (dz_top - a.dz))) if r > 1 else ncells(L, a.dz)
     nz = nzb + nzf + nzt
     fz = [(0.0 - FLOOR) / (TOP - FLOOR), a.z_fine / (TOP - FLOOR), L / (TOP - FLOOR)]
     zgrad = (f"(({fz[0]:.6f} {nzb} 1) ({fz[1]:.6f} {nzf} 1) "
@@ -223,19 +241,33 @@ def setup(a: argparse.Namespace) -> None:
 
     # water: reservoir to the gate plane x = 0 at z0; downstream z1 over the
     # sand and z2 beyond the sill (Case 1: z1 = sand top, i.e. no water).
-    # The boxes start at the rigid floor or the sand surface: the buried
-    # cells below the bed hold no water (the interfaceHeight gauges integrate
-    # alpha over the whole column)
-    def box(x0: float, x1: float, z0: float, z1: float) -> str:
+    # The boxes start at the rigid floor or the bed: the buried cells below
+    # the bed hold no water (the interfaceHeight gauges integrate alpha over
+    # the whole column), and no air may be left between the water and the bed.
+    # Air under water makes the buoyancy term of the k equation (fvOptions) a
+    # runaway source: an air wedge on the ramp gave nut = 1e7 nu in the
+    # reservoir and throttled the flow through the breach for 4 to 8 s.
+    def box(x0: float, x1: float, z0: float, z1: float, alpha: float = 1.0) -> str:
         return (f"boxToCell {{ box ({x0:g} {-TANK_HALF - 1:g} {z0:g}) ({x1:g} {TANK_HALF + 1} {z1:g}); "
-                "fieldValues ( volScalarFieldValue alpha.water 1 ); }")
+                f"fieldValues ( volScalarFieldValue alpha.water {alpha:.6g} ); }}")
 
     regions = [box(TANK[0] - 1, SAND_X[0], 0.0, c["z0"]),
                box(SAND_X[0], 0.0, SAND, c["z0"])]
+    # sand ramp: one box per cell column, from the bed at the column centre
+    # (the cells with the centre above the bed are fluid) to the sand surface
+    for i in range(ncells(RAMP, a.dx)):
+        xa = SAND_X[0] + i * a.dx
+        regions.append(box(xa, xa + a.dx, SAND * (i + 0.5) * a.dx / RAMP, SAND + 1e-3))
+    # still-water level inside a cell layer: partly full cells, so that the
+    # reservoir stands at z0 and not at the nearest cell face
+    zf = z_faces(a)
+    k = next(i for i in range(len(zf) - 1) if zf[i] < c["z0"] - 1e-6 <= zf[i + 1])
+    frac = (c["z0"] - zf[k]) / (zf[k + 1] - zf[k])
+    regions.append(box(TANK[0] - 1, 0.0, zf[k], zf[k + 1], frac))
     if c["z1"] > SAND + 1e-9:
-        regions.append(box(0.0, SILL[1], SAND, c["z1"]))
-    if c["z2"] > 1e-9:
-        regions.append(box(SILL[1], X_END + 1, 0.0, c["z2"]))
+        regions.append(box(0.0, SILL[1] + 1e-3, SAND, c["z1"]))
+    if c["z2"] > 1e-9:     # 1 mm beyond the sill: a cell centre may lie at its end
+        regions.append(box(SILL[1] + 1e-3, X_END + 1, 0.0, c["z2"]))
     write(os.path.join(run, "system", "setFieldsDict"), foam(
         "dictionary", "setFieldsDict",
         "defaultFieldValues ( volScalarFieldValue alpha.water 0 );\n\nregions\n(\n    " +
@@ -307,8 +339,8 @@ divSchemes
     div(rhoPhi,U)   Gauss linearUpwind grad(U);
     div(phi,alpha)  Gauss vanLeer;
     div(phirb,alpha) Gauss linear;
-    div(phi,k)      Gauss upwind;
-    div(phi,omega)  Gauss upwind;
+    div(rhoPhi,k)   Gauss upwind;
+    div(rhoPhi,omega) Gauss upwind;
     div(phiC,C)     Gauss limitedLinear01 1;
     div(((rho*nuEff)*dev2(T(grad(U))))) Gauss linear;
 }
@@ -385,25 +417,9 @@ snGradSchemes { default corrected; }
     if a.turbulence == "laminar":
         turb = "simulationType  laminar;\n"
     else:
-        turb = ("simulationType  RAS;\nRAS\n{\n    RASModel        kOmegaSST;\n"
+        # k and omega weighted by the mixture density (OpenFOAM v2012 and later)
+        turb = ("simulationType  RAS;\n\ndensity         variable;\n\nRAS\n{\n    RASModel        kOmegaSST;\n"
                 "    turbulence      on;\n    printCoeffs     on;\n}\n")
-        write(os.path.join(run, "constant", "fvOptions"), foam("dictionary", "fvOptions", """\
-// Larsen & Fuhrman (2018) eddy-viscosity limiter (lambda2 0.05, the paper's
-// value) and the Devolder et al. (2017) buoyancy term
-stabilisation
-{
-    type            multiphaseStabilizedTurbulence;
-    active          yes;
-    multiphaseStabilizedTurbulenceCoeffs
-    {
-        rho             rho;
-        Cmu             0.09;
-        C               1.51;
-        lambda2         0.05;
-        alpha           1.36;
-    }
-}
-"""))
     write(os.path.join(run, "constant", "turbulenceProperties"), foam(
         "dictionary", "turbulenceProperties", turb))
 

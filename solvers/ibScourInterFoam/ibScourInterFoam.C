@@ -118,9 +118,32 @@ int main(int argc, char *argv[])
         Info<< "Time = " << runTime.timeName() << nl << endl;
 
         // Re-classify the cells if a solid or the bed moved (no-op for
-        // static solids), and initialise fresh cells
+        // static solids), and initialise fresh cells. The water of the
+        // cells that changed between solid and fluid is transferred on
+        // the old-time level of alpha, from which the transport step
+        // starts; the old-time density of ddt(rho, U) follows it, so that
+        // the transferred water takes its momentum along
         ib.update();
-        ib.initialiseFreshCells(U, alpha1, p_rgh);
+        if (ib.initialiseFreshCells(U, alpha1, p_rgh))
+        {
+            rho.oldTime() ==
+                alpha1.oldTime()*rho1 + (scalar(1) - alpha1.oldTime())*rho2;
+        }
+
+        // The flux of the last step still crosses the faces that the new
+        // solid cells close
+        if
+        (
+            solveFlow
+         && returnReduce
+            (
+                ib.freshCells().size() + ib.buriedCells().size(),
+                sumOp<label>()
+            )
+        )
+        {
+            #include "correctFlux.H"
+        }
 
         // --- Pressure-velocity PIMPLE corrector loop
         while (solveFlow && pimple.loop())
@@ -152,6 +175,8 @@ int main(int argc, char *argv[])
         }
 
         ib.checkFlux(phi, U);
+
+        #include "waterBalance.H"
 
         // Suspended load in the water only (alpha C with the water flux);
         // the net deposition of the wet IB cells goes to the Exner step

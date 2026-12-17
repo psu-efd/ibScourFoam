@@ -41,3 +41,42 @@ autoPtr<ibSuspendedLoad> suspendedPtr;
         }
     }
 }
+
+// Water volume of the cells at the bed: with bedCellVolumes (default where
+// the options allow it) the lowest fluid cell of every bed column holds water
+// down to the bed elevation, and the conserved volume is the water above the
+// bed; otherwise the fluid cells count as a whole
+if (ib.hasBed())
+{
+    string reason;
+    if (!ib.dict().getOrDefault<bool>("bedCellVolumes", true))
+    {
+        reason = "bedCellVolumes false";
+    }
+    else if (ib.cutFaces())
+    {
+        reason = "cutFaces";
+    }
+    else if (useIsoAdvector)
+    {
+        reason = "isoAdvector";
+    }
+    else if (suspendedPtr)
+    {
+        reason = "suspended load";
+    }
+    if (reason.empty())
+    {
+        ib.useBedCellVolumes();
+    }
+    else
+    {
+        Info<< "Immersed boundary: the cells at the bed hold water as whole"
+            << " cells (" << reason << ")" << endl;
+    }
+}
+
+// Water balance of the run: the volume in the fluid cells plus the net
+// outflow through the boundaries stays equal to the initial volume
+const scalar waterVolumeStart = ib.fluidVolume(alpha1);
+scalar waterOutflow = 0;
