@@ -27,7 +27,13 @@ Description
     Pressure corrector of interFoam with blocked immersed-boundary faces:
     no flux (volumetric, gravity or pressure) crosses a face between fluid
     and solid cells, the solid cells are pinned and the velocity is
-    reconstructed from the fluxes of the open faces.
+    reconstructed from the fluxes of the open faces. With cut faces
+    (cutFluxInterpolation, see createImmersedBoundary.H) the open fraction
+    of a cut face enters the predicted flux, the transient correction, the
+    gravity flux, the pressure flux and the final flux once each, and with
+    the face-value interpolation the predicted flux and the transient
+    correction use the velocity at the open-face centroid of the faces of
+    cut cells.
 
 \*---------------------------------------------------------------------------*/
 
@@ -39,14 +45,68 @@ Description
 
     volVectorField HbyA(constrainHbyA(rAU*UEqn.H(), U, p_rgh));
 
-    surfaceScalarField phiHbyA
-    (
-        "phiHbyA",
-        fvc::flux(HbyA)
-      + MRF.zeroFilter(fvc::interpolate(rho*rAU)*fvc::ddtCorr(U, phi))
-    );
-    MRF.makeRelative(phiHbyA);
-    ib.maskFlux(phiHbyA);
+    surfaceScalarField phiHbyA("phiHbyA", fvc::flux(HbyA));
+
+    // Faces that carry flow, as 0 or 1 (cut-face treatment only)
+    tmp<surfaceScalarField> topenFace;
+
+    if (cutFluxInterpolation)
+    {
+        topenFace = pos(ib.faceMask() - dimensionedScalar(dimless, SMALL));
+        const surfaceScalarField& openFace = topenFace();
+
+        // Cut faces: flux of HbyA from the velocity at the open-face
+        // centroid of the faces of cut cells (the mesh-weight face value
+        // without the face-value interpolation), times the open fraction
+        // of the face
+        ib.correctCutFlux(HbyA, phiHbyA);
+        MRF.makeRelative(phiHbyA);
+        ib.maskFlux(phiHbyA);
+
+        // The Rhie-Chow transient correction compares the old flux with the
+        // flux of the old velocity. The old flux carries the open fraction
+        // of the face, so the flux of the old velocity is taken in the same
+        // way (open-face centroid, masked); otherwise the closed part of
+        // the face enters the correction every step. The difference
+        // carries the open fraction once and is not masked again; openFace
+        // removes the old flux of the faces that have closed since. On a
+        // face whose open fraction changed with the bed, the difference
+        // also holds the change of the aperture times the face velocity;
+        // the coefficient of the correction limits it
+        surfaceScalarField phiU0(fvc::flux(U.oldTime()));
+        ib.correctCutFlux(U.oldTime(), phiU0);
+        ib.maskFlux(phiU0);
+
+        const surfaceScalarField phiCorr(phi.oldTime() - phiU0);
+
+        tmp<fv::ddtScheme<vector>> ddtU
+        (
+            fv::ddtScheme<vector>::New
+            (
+                mesh,
+                mesh.ddtScheme("ddt(" + U.name() + ')')
+            )
+        );
+
+        phiHbyA +=
+            openFace
+           *MRF.zeroFilter
+            (
+                fvc::interpolate(rho*rAU)
+               *ddtU.ref().fvcDdtPhiCoeff(U.oldTime(), phi.oldTime(), phiCorr)
+               *phiCorr/mesh.time().deltaT()
+            );
+    }
+    else
+    {
+        // Treatment of v2.0.1: every case without cut faces, and cut faces
+        // with "fluxInterpolation false;" or a time scheme other than Euler
+        phiHbyA +=
+            MRF.zeroFilter(fvc::interpolate(rho*rAU)*fvc::ddtCorr(U, phi));
+
+        MRF.makeRelative(phiHbyA);
+        ib.maskFlux(phiHbyA);
+    }
 
     if (p_rgh.needReference())
     {
@@ -62,14 +122,28 @@ Description
         )*rAUf*mesh.magSf()
     );
 
-    phiHbyA += phig;
-
     // phig is built with the laplacian coefficient, which stays finite on
     // the faces between two solid cells, so a density jump inside a solid
     // (the free surface through a cylinder) puts a buoyancy flux on faces
     // that carry no flow; it would survive the subset pressure solve and
     // throttle the time step through the Courant number
-    ib.maskFlux(phiHbyA);
+    if (cutFluxInterpolation)
+    {
+        // The laplacian coefficient carries the open fraction of the cut
+        // faces already, as the pressure flux does: only the closed faces
+        // are removed, so that a fluid at rest stays balanced where the
+        // free surface meets a cut bed
+        phig *= topenFace();
+        phiHbyA += phig;
+    }
+    else
+    {
+        // v2.0.1: the open fraction of a cut face is applied a second time
+        // to the predicted flux and its transient correction, and to the
+        // gravity flux
+        phiHbyA += phig;
+        ib.maskFlux(phiHbyA);
+    }
 
     // Update the pressure BCs to ensure flux consistency; the unmasked
     // rAU is used because the boundary faces of solid cells have
@@ -116,7 +190,18 @@ Description
             if (pimple.finalNonOrthogonalIter())
             {
                 phi = phiHbyA - p_rghEqn.flux();
-                ib.maskFlux(phi);
+
+                // Faces between solid cells carry a correction flux of the
+                // decoupled solid block; it is not part of the fluid. The
+                // flux of a cut face carries the open fraction already
+                if (cutFluxInterpolation)
+                {
+                    phi *= topenFace();
+                }
+                else
+                {
+                    ib.maskFlux(phi);
+                }
             }
         }
     }

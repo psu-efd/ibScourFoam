@@ -26,6 +26,7 @@ License
 Description
     Construct the immersed boundary, register its turbulence constraint and
     include the immersed solids in the wall distance (as ibScourPimpleFoam).
+    Read the switch of the cut-face fluxes of the pressure equation.
 
 \*---------------------------------------------------------------------------*/
 
@@ -94,4 +95,77 @@ if (ib.dict().getOrDefault<bool>("fluidAlphaField", false))
     ib.fluidOnly(alpha1, *alphaFluidPtr);
     Info<< "Writing the ghost-free volume fraction " << alphaFluidPtr->name()
         << " for function objects" << endl;
+}
+
+// Cut faces: consistent fluxes of the pressure equation (pEqn.H). The open
+// fraction of a cut face enters the predicted flux, its Rhie-Chow transient
+// correction, the gravity flux, the pressure flux and the final flux once
+// each, with or without the "faceInterpolation" of the cutCentroids
+// sub-dictionary; with it, the predicted flux and the transient correction
+// use the velocity at the open-face centroid (as ibScourPimpleFoam).
+// "fluxInterpolation false;" in that sub-dictionary keeps the treatment of
+// v2.0.1: flux of the mesh-weight face value, standard transient correction,
+// and the open fraction applied twice to the predicted flux, the transient
+// correction and the gravity flux (and to the final flux of the full-mesh
+// pressure solve), which drives a current where the free surface meets a
+// cut bed (tests/freeSurface/fsLakeShore). Default on: results of v2.0.1
+// with cut faces are reproduced only with "fluxInterpolation false;"
+const bool cutFluxRequested =
+(
+    ib.cutFaces()
+ && ib.dict().subOrEmptyDict("cutCentroids").getOrDefault<bool>
+    (
+        "fluxInterpolation",
+        true
+    )
+);
+
+bool cutFluxInterpolation = cutFluxRequested;
+
+if (cutFluxInterpolation)
+{
+    // The cut-face transient correction is written for the Euler scheme;
+    // with another scheme the whole treatment of v2.0.1 is kept
+    const word ddtUScheme(mesh.ddtScheme("ddt(" + U.name() + ')'));
+
+    if (ddtUScheme != fv::EulerDdtScheme<vector>::typeName)
+    {
+        WarningInFunction
+            << "The cut-face fluxes of the pressure equation"
+            << " (cutCentroids fluxInterpolation) need the Euler scheme for"
+            << " ddt(" << U.name() << "), found " << ddtUScheme
+            << ": switched off, treatment of v2.0.1" << endl;
+
+        cutFluxInterpolation = false;
+    }
+}
+
+if (ib.cutFaces())
+{
+    Info<< "Immersed boundary: fluxes of the pressure equation on cut faces: ";
+
+    if (cutFluxInterpolation)
+    {
+        Info<< "open fraction applied once, predicted flux from the "
+            << (
+                   ib.faceInterpolation()
+                 ? "velocity at the open-face centroid"
+                 : "mesh-weight face value (faceInterpolation off)"
+               );
+    }
+    else
+    {
+        Info<< "treatment of v2.0.1";
+    }
+
+    if (cutFluxRequested && !cutFluxInterpolation)
+    {
+        Info<< " (cutCentroids fluxInterpolation needs the Euler scheme for"
+            << " ddt(" << U.name() << "))" << endl;
+    }
+    else
+    {
+        Info<< " (cutCentroids fluxInterpolation "
+            << (cutFluxInterpolation ? "true" : "false") << ")" << endl;
+    }
 }
