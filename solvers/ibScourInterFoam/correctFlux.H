@@ -33,7 +33,14 @@ Description
 
         laplacian(dt/rho, pcorr) = div(phi)
 
-    on the fluid cells, with the solver settings of p_rgh.
+    on the fluid cells, with the solver settings of p_rgh. With the cut-face
+    treatment (cutFluxInterpolation, see createImmersedBoundary.H) the flux
+    of a cut face carries an open fraction already, that of the bed before
+    it moved: only the faces that are closed now are removed, before and
+    after the projection, and the pressure equation of the time step brings
+    the flux to the new open fraction. The mask of v2.0.1 multiplies by the
+    open fraction each time, which leaves the projected flux with a
+    divergence in the cut cells.
 
 \*---------------------------------------------------------------------------*/
 
@@ -75,8 +82,24 @@ Description
     );
     const surfaceScalarField rAUfCorr(ib.maskedLaplacianCoeff(rAUcorr));
 
+    // Faces that carry flow, as 0 or 1 (cut-face treatment only)
+    tmp<surfaceScalarField> topenFace;
+
+    if (cutFluxInterpolation)
+    {
+        topenFace = pos(ib.faceMask() - dimensionedScalar(dimless, SMALL));
+    }
+
     surfaceScalarField phiMasked("phiMasked", phi);
-    ib.maskFlux(phiMasked);
+
+    if (cutFluxInterpolation)
+    {
+        phiMasked *= topenFace();
+    }
+    else
+    {
+        ib.maskFlux(phiMasked);
+    }
 
     if (pcorr.needReference())
     {
@@ -109,5 +132,13 @@ Description
             }
         }
     }
-    ib.maskFlux(phi);
+
+    if (cutFluxInterpolation)
+    {
+        phi *= topenFace();
+    }
+    else
+    {
+        ib.maskFlux(phi);
+    }
 }

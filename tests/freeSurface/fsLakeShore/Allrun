@@ -1,7 +1,8 @@
 #!/bin/bash
 # fsLakeShore: water at rest on a sloping height-field bed with cut-face
-# apertures, the water surface meeting the bed (ibScourInterFoam); spurious
-# velocity and the water in the fluid cells. Serial, about a minute.
+# apertures, the water surface meeting the bed, no surface tension
+# (ibScourInterFoam); spurious velocity and the water in the fluid cells.
+# Serial, under a minute.
 # Usage: ./Allrun [MULES|isoAdvector]
 cd "${0%/*}" || exit 1
 scheme=${1:-MULES}

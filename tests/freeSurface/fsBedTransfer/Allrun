@@ -7,14 +7,19 @@
 # as not found or lost. Serial, about a minute. Usage: ./Allrun [MULES|isoAdvector]
 # NP=8 ./Allrun runs on 8 ranks, split along the vertical, so that the water
 # is transferred across processor boundaries; METHOD=scotch splits with scotch.
+# CUT=1 ./Allrun runs with the bed as cut faces (cutFaces true): the cells at
+# the bed hold water as whole cells, and the flux projected after cells change
+# must stay divergence-free in the cut cells (no volume fraction above 1).
 cd "${0%/*}" || exit 1
 scheme=${1:-MULES}
 NP=${NP:-1}
 METHOD=${METHOD:-simple}
+CUT=${CUT:-0}
 rm -rf 0 [1-9]* 0.[0-9]* log.* postProcessing processor* \
     system/decomposeParDict system/finite-area/faMeshDefinition
 cp -r 0.orig 0
 sed -i "s/^\(\s*alphaScheme\s*\)[A-Za-z]*;/\1$scheme;/" system/fvSolution
+[ "$CUT" = 1 ] && sed -i "s/^cutFaces        false;/cutFaces        true;/" constant/immersedBoundaryDict
 blockMesh > log.blockMesh 2>&1 || { echo "blockMesh failed"; exit 1; }
 setFields > log.setFields 2>&1 || { echo "setFields failed"; exit 1; }
 if [ "$NP" -gt 1 ]
@@ -38,4 +43,5 @@ EOF
 else
     ibScourInterFoam > log.ibScourInterFoam 2>&1
 fi
+sed -i "s/^cutFaces        true;/cutFaces        false;/" constant/immersedBoundaryDict
 python3 check.py

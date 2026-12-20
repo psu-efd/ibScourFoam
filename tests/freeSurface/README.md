@@ -11,9 +11,9 @@ that meshes, initialises, runs and prints PASS/FAIL from `check.py`.
 | `fsChannelIB` | uniform open-channel flow over an immersed flat bed with the openChannelBCs discharge inlet and Manning normal-depth outlet (library built from the PI's singlePhaseVoF repository, loaded by `libs`), slope as tilted gravity, kOmegaSST with `density variable` (stage 1a step 3) | depth within 3 % of the Manning normal depth and flat to 2 %, bed shear of the IB row within 10 % of g h S, discharge conserved to 2 % (found: +0.1 %, 0.1 %, -7 %, 0.01 %) |
 | `fsWaveIB` | Stokes II waves (H 0.02 m, T 1.2 s, depth 0.2 m) from the v2606 wave conditions over an immersed flat bed against the bed as a wall patch run by stock `interFoam`, surface elevation at four gauges (stage 1a step 4) | wave height at each gauge within 2 % of the body-fitted run and mean elevation difference under 5 % of the height over the last five periods (found: 0.00 % and 0.01 %) |
 | `fsDamBreakMobile` | dam break (0.5 x 0.4 m column) over a dry mobile sand bed (height field at z = 0.05, d50 0.1 mm, bed load and suspended load, laminar) in a 2 x 0.9 m box (stage 1b): wet/dry gate on the bed shear, water transfer under a moving bed, sediment confined to the water | no sediment in air cells (alpha < 1e-3), C in cells with alpha < 0.5 bounded by the water value, suspended sediment equal to the integrated net entrainment within 10 %, water volume constant to 1e-3 up to 0.7 s (the splash leaves through the top later), no water lost under the bed, the dry bed inactive ahead of the bore (found: 0, ratio <= 1, 0.7 %, 2e-6, 0, 150 dry IB cells) |
-| `fsBedTransfer` | still water over a mound that emerges from the water and a submerged pit, both steeper than the angle of repose; the sand slide moves the bed by several cells in 1 s: water balance while the bed uncovers and buries cells (bedCellVolumes, transfer along the bed columns) | residual of the logged water balance < 1e-9 of the volume at every step, error of every transfer < 1e-12, nothing not found or lost (found: 8e-13 and 3e-15 in serial; the same order on 8 ranks with the columns cut inside the water, `NP=8 ./Allrun`; v2.0.0: 6.7e-3) |
+| `fsBedTransfer` | still water over a mound that emerges from the water and a submerged pit, both steeper than the angle of repose; the sand slide moves the bed by several cells in 1 s: water balance while the bed uncovers and buries cells (bedCellVolumes, transfer along the bed columns) | residual of the logged water balance < 1e-9 of the volume at every step, error of every transfer < 1e-12, nothing not found or lost (found: 8e-13 and 3e-15 in serial; the same order on 8 ranks with the columns cut inside the water, `NP=8 ./Allrun`; v2.0.0: 6.7e-3). `CUT=1 ./Allrun` runs the case with the bed as cut faces (water moved as whole cells): in addition the largest volume fraction stays below 1 + 1e-6, which needs the flux projected after the cells change to be free of divergence in the cut cells (found 1.00000000; 1.003 with `fluxInterpolation false`, the treatment of v2.0.1) |
 | `fsLakeCut` | `fsLakeAtRest` with the sloping bed as a height-field bed with cut-face apertures (`cutFaces true`, z_b = 0.05 + 0.1 x as an `initialElevation` expression, 97 cut cells) and the immersed cylinder: the balance of the gravity and pressure fluxes on the open parts of the cut faces | same criteria as `fsLakeAtRest` (found: max 2.2e-8 m/s, last 1.2e-8, volume exact, hydrostatic to 1e-3) |
-| `fsLakeShore` | `fsLakeCut` with the water surface lowered to z = 0.1, so that it meets the cut bed at x = 0.5 (the cylinder is in the air): the gravity flux acts on cut faces there and needs a pressure flux with the same open fraction to balance it. MULES only | largest water speed < 5 mm/s over 4 s, water in the fluid cells constant to 1e-6 (found: 2.9 mm/s at 1 s, 2.1 mm/s at 4 s and 1.2 mm/s at 20 s, 2e-9; with `fluxInterpolation false`, the fluxes of v2.0.1: 10.5 mm/s at 4 s, steady 13 mm/s) |
+| `fsLakeShore` | `fsLakeCut` with the water surface lowered to z = 0.1, so that it meets the cut bed at x = 0.5 (the cylinder is in the air), without surface tension (`sigma 0`): still water next to dry cut cells stays at rest. The case does not tell the flux treatments apart (see the lessons) | largest water speed < 1e-6 m/s over 2 s, water in the fluid cells constant to 1e-8 (found: 3e-11 m/s and no change with MULES; 3e-9 m/s and 2e-10 with isoAdvector, where the speed is still growing: 9e-8 m/s at 4 s, 1.5e-8 m/s with whole cells) |
 | `fsLakeAtRest` | water at rest over a sloping immersed bed with an immersed cylinder (stage 1a step 1): balanced gravity and pressure fluxes at the blocked faces, alpha of the solid cells, hydrostatic pressure | max spurious velocity in the water < 1e-5 m/s over 2 s and < 1e-6 m/s at the end, water volume constant to 1e-8, pressure hydrostatic to 2e-3 |
 
 Lessons recorded by the cases:
@@ -36,23 +36,40 @@ Lessons recorded by the cases:
   follow a column across processor boundaries. The line "Water balance" of the log gives the residual.
 - The fluid-subset pressure solve replaces derived pressure conditions (totalPressure,
   fixedFluxPressure) by mapped fixedValue and fixedGradient conditions on the subset copy.
-- Cut faces: the open fraction of a cut face has to enter every flux of the pressure equation once. v2.0.1 applied
-  it twice to the predicted flux, its transient correction and the gravity flux (and to the final flux of the
-  full-mesh pressure solve), against once in the pressure flux. Still water over a submerged cut bed (`fsLakeCut`)
-  does not show this, because the gravity flux is zero where the density is uniform; where the free surface meets
-  the cut bed (`fsLakeShore`) the imbalance drives a steady current (13 mm/s; 0.45 m/s with a `pressureSolve` other
-  than `subset`). The fluxes are now consistent by default, on both pressure-solve paths, and with the
+- Cut faces: the open fraction of a cut face has to enter each term of the pressure corrector once. v2.0.1 applied
+  it twice in three places: to the predicted flux, its transient correction and the gravity flux of the pressure
+  equation (and to the final flux of the full-mesh pressure solve), against once in the pressure flux; in the
+  weights of the velocity reconstruction; and in the flux correction after cells change between solid and fluid
+  (`correctFlux.H`). All three carry it once by default now, on both pressure-solve paths, and with the
   `faceInterpolation` of the `cutCentroids` sub-dictionary the predicted flux and the transient correction use the
   velocity at the open-face centroid of the faces of cut cells, as in `ibScourPimpleFoam`. This needs the Euler
   scheme for `ddt(U)`; with another scheme the solver warns and keeps the treatment of v2.0.1.
-  `cutCentroids { fluxInterpolation false; }` selects the treatment of v2.0.1, so results of v2.0.1 with cut faces
-  need that entry to be reproduced; runs without cut faces are unchanged. On a bed inclined to the mesh
-  (`tests/inclinedBed` run with water only, all cut-cell options, up-ramp) the mean bed shear stress relative to
-  the body-fitted run changes from 0.961 to 0.971 on a 4 mm mesh and from 0.975 to 0.980 on 2 mm
-  (`ibScourPimpleFoam`: 0.979 and 0.986). A bed parallel to the mesh (`fsChannelIB`) does not exercise the
-  velocity at the open-face centroid.
-- Cut faces, not covered by that option and as in v2.0.1: the flux correction after cells change between solid and
-  fluid (`correctFlux.H`) and the velocity reconstruction of the pressure corrector still apply the open fraction
-  twice; a boundary face cut by the bed takes the full-face velocity in `constrainPressure` (keep inlets and
-  outlets above the bed); with isoAdvector the water of `fsLakeShore` reaches 18 mm/s in 4 s and is still
-  accelerating, for either flux treatment (54 mm/s with whole cells).
+  `cutCentroids { fluxInterpolation false; }` selects the treatment of v2.0.1 in all three places, so results of
+  v2.0.1 with cut faces need that entry to be reproduced; runs without cut faces are unchanged.
+- Cut faces, what shows the open fraction applied twice and what does not:
+  - Flow along a bed inclined to the mesh shows it in the bed shear stress. `tests/inclinedBed` run with water only
+    on the 4 mm mesh, mean bed shear stress on the up-ramp relative to the body-fitted run, for the cut-cell
+    corrections off / default / all on: 0.961 / 0.980 / 0.961 with the treatment of v2.0.1, 0.966 / 0.992 / 0.971
+    with the fluxes corrected, 0.979 / 1.000 / 0.980 with the reconstruction corrected as well;
+    `ibScourPimpleFoam` gives 0.979 / 1.000 / 0.979. With the reconstruction corrected the raw cell-to-cell
+    variation of the bed shear stress on the down-ramp also rises to that of `ibScourPimpleFoam` (all options:
+    0.074 with v2.0.1, 0.106 now, 0.165 `ibScourPimpleFoam`; body-fitted 0.042). On the 2 mm mesh (all options)
+    the fluxes alone change the ratio from 0.975 to 0.980 (`ibScourPimpleFoam` 0.986); that mesh has not been
+    rerun with the reconstruction corrected.
+  - A moving bed shows it in the volume fraction: `CUT=1 ./Allrun` of `fsBedTransfer` reaches 1.003 with the
+    treatment of v2.0.1 and stays at 1 now.
+  - Still water does not show it. Over a submerged cut bed (`fsLakeCut`) the density is uniform. With the free
+    surface meeting the cut bed (`fsLakeShore`) a surface initialised on a mesh plane puts no density difference
+    across a cut face between two fluid cells, and without surface tension every treatment stays at rest
+    (3e-11 m/s, whole cells as well).
+  - A bed parallel to the mesh (`fsChannelIB`) does not exercise the velocity at the open-face centroid.
+- Surface tension where the free surface meets the immersed bed: with `sigma 0.07` the line of contact of
+  `fsLakeShore` starts a current for every treatment of the bed; the immersed bed has no contact-angle condition.
+  With MULES the water speed with cut faces peaks at 6 mm/s after 0.5 s and decays to 1.4 mm/s at 20 s; with
+  whole cells it is 4.4 mm/s at 20 s and rising; the treatment of v2.0.1 with cut faces amplifies it to a steady
+  13 mm/s (0.45 m/s with a `pressureSolve` other than `subset`). With isoAdvector the water accelerates for
+  every treatment (26 mm/s after 4 s with cut faces, 54 mm/s with whole cells).
+- Cut faces, not covered: a boundary face cut by the bed takes the full-face velocity in `constrainPressure`
+  (keep inlets and outlets above the bed). When the bed moves inside a cut cell without a cell changing between
+  solid and fluid, the flux keeps the open fraction of the previous bed position until the pressure equation of the
+  time step (free of divergence, one step behind the bed).

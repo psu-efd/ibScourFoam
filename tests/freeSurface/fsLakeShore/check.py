@@ -5,8 +5,9 @@ import sys
 
 import numpy as np
 
-U_MAX = 5e-3      # m/s; found 2.9e-3 (v2.0.1 fluxes on cut faces: 1.0e-2 and rising)
-VOLUME_TOL = 1e-6
+# m/s; found 3e-11 with MULES and 3e-9 with isoAdvector (growing: 9e-8 at 4 s)
+U_MAX = 1e-6
+VOLUME_TOL = 1e-8
 
 with open("log.ibScourInterFoam") as f:
     log = f.read()

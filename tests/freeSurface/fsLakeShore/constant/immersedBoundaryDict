@@ -16,10 +16,12 @@ FoamFile
 // Sloping bed from z = 0.05 (x = 0) to z = 0.15 (x = 1) and a cylinder of
 // radius 4 cm at (0.5, 0.22), both immersed; the water surface is at 0.1.
 // fsLakeShore: fsLakeCut with the water surface lowered to z = 0.1, so that
-// it meets the cut bed at x = 0.5 (the cylinder is in the air): the gravity
-// flux acts on cut faces there and must be balanced by the pressure flux
-// with the same open fraction. The bed elevation z_b = 0.05 + 0.1 x is the
-// initialElevation expression below.
+// it meets the cut bed at x = 0.5 (the cylinder is in the air), and without
+// surface tension: the water must stay at rest next to dry cells. With
+// surface tension the line where the surface meets the bed drives a current
+// of some mm/s for every treatment of the bed (tests/freeSurface/README.md).
+// The bed elevation z_b = 0.05 + 0.1 x is the initialElevation expression
+// below.
 cutFaces        true;
 wallSink        tangential;
 

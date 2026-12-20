@@ -30,10 +30,13 @@ Description
     reconstructed from the fluxes of the open faces. With cut faces
     (cutFluxInterpolation, see createImmersedBoundary.H) the open fraction
     of a cut face enters the predicted flux, the transient correction, the
-    gravity flux, the pressure flux and the final flux once each, and with
-    the face-value interpolation the predicted flux and the transient
-    correction use the velocity at the open-face centroid of the faces of
-    cut cells.
+    gravity flux, the pressure flux and the final flux once each, and the
+    reconstruction of the velocity weights a cut face with the open
+    fraction once; with the face-value interpolation the predicted flux
+    and the transient correction use the velocity at the open-face centroid
+    of the faces of cut cells. This holds for the faces between two cells:
+    a boundary face cut by the bed takes the full-face velocity and the
+    unmasked rAU in constrainPressure, as in v2.0.1.
 
 \*---------------------------------------------------------------------------*/
 
@@ -131,8 +134,8 @@ Description
     {
         // The laplacian coefficient carries the open fraction of the cut
         // faces already, as the pressure flux does: only the closed faces
-        // are removed, so that a fluid at rest stays balanced where the
-        // free surface meets a cut bed
+        // are removed, so that the gravity flux and the pressure flux of a
+        // cut face carry the same open fraction
         phig *= topenFace();
         phiHbyA += phig;
     }
@@ -211,12 +214,17 @@ Description
     p_rgh.relax();
 
     // Velocity from the open-face fluxes: the pressure flux is
-    // phiHbyA - phi; the blocked faces (rAUf = 0) are masked before the
-    // division and carry nothing in the reconstruction
+    // phiHbyA - phi; the faces that carry no flow are masked before the
+    // division and carry nothing in the reconstruction. The reconstruction
+    // weights a cut face with its open fraction itself (the closed part of
+    // the face is zero-gradient data), so that with the cut-face treatment
+    // only the closed faces are removed here; the mask of v2.0.1 gives a
+    // cut face the open fraction squared
     U = HbyA
       + rAU*ib.reconstruct
         (
-            ib.faceMask()*(phig - (phiHbyA - phi))
+            (cutFluxInterpolation ? topenFace() : ib.faceMask())
+           *(phig - (phiHbyA - phi))
            /(rAUf + dimensionedScalar(rAUf.dimensions(), VSMALL))
         );
     U.correctBoundaryConditions();

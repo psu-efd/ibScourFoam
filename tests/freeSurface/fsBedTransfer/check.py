@@ -37,16 +37,21 @@ residual = max(abs(r) for _, _, r in balance)/v0
 error = max(abs(e) for e in transfer)/v0
 above_bed = "hold water down to the bed elevation" in log
 whole_cells = 'hold water as whole cells ("isoAdvector")' in log    # the treatment that isoAdvector needs
-print(f"water volume counted {'above the bed elevation' if above_bed else 'in whole cells'}: initial {v0:.8e} m3, "
+cut_faces = 'hold water as whole cells ("cutFaces")' in log         # CUT=1: the bed as cut faces
+alpha_max = max(float(v) for v in re.findall(r"Max\(alpha\.water\) = " + FLOAT, log))
+print(f"water volume counted {'above the bed elevation' if above_bed else 'in whole cells'}"
+      f"{' (bed as cut faces)' if cut_faces else ''}: initial {v0:.8e} m3, "
       f"last {balance[-1][0]:.8e} m3")
 print(f"largest residual of the water balance over {len(balance)} steps {residual:.2e} of the volume; "
       f"largest error of a transfer {error:.2e}")
 print(f"re-classification steps {len(events)}: {fresh} fresh cells ({drawn:.3e} m3 drawn from the columns, "
       f"{not_found:.3e} m3 not found), {buried} buried cells ({moved:.3e} m3 moved up, {lost:.3e} m3 lost)")
-print(f"largest Courant number of the run {max(speed):.3f}")
+print(f"largest Courant number of the run {max(speed):.3f}; largest volume fraction {alpha_max:.8f}")
 # the released v2.0.0 changes the volume by the water of every cell that changes between solid and fluid
 # (6.7e-3 of the volume in this case)
-ok = ((above_bed or whole_cells) and residual < 1e-9 and error < 1e-12 and not_found < 1e-12 and lost < 1e-12 and fresh > 10 and buried > 4
+# with cut faces the flux projected after cells change must be divergence-free in the cut cells: the mask of
+# v2.0.1, which multiplies by the open fraction again, lets the volume fraction rise to 1.003 in this case
+ok = ((above_bed or whole_cells or (cut_faces and alpha_max < 1 + 1e-6)) and residual < 1e-9 and error < 1e-12 and not_found < 1e-12 and lost < 1e-12 and fresh > 10 and buried > 4
       and drawn > 0 and moved > 0)
 print("PASS" if ok else "FAIL")
 sys.exit(0 if ok else 1)

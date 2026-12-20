@@ -47,15 +47,17 @@ Description
     With cut faces ('cutFaces true;') the open fraction of a cut face
     enters each flux of the pressure equation once: the predicted flux, its
     transient (Rhie-Chow) correction, the gravity flux, the pressure flux
-    and the final flux. With the face-value interpolation of the
+    and the final flux. The reconstruction of the velocity weights a cut
+    face with it once, and the flux correction after the bed moves removes
+    the closed faces only. With the face-value interpolation of the
     cutCentroids sub-dictionary the predicted flux and the transient
     correction use the velocity at the open-face centroid of the faces of
     cut cells, as in ibScourPimpleFoam. Euler time scheme only. The entry
     'fluxInterpolation false;' in the cutCentroids sub-dictionary keeps the
     treatment of v2.0.1 (flux of the mesh-weight face value, standard
-    transient correction, open fraction applied twice to the predicted and
-    gravity fluxes), which leaves a current where the free surface meets a
-    cut bed. Runs without cut faces are not affected.
+    transient correction, open fraction applied twice in these places).
+    Boundary faces cut by the bed are not treated: keep inlets and outlets
+    above the bed. Runs without cut faces are not affected.
 
     Stage 1a: fixed solids and bed. The sediment transport with
     a wet/dry bed (stage 1b), the soil under the free surface (stage 2) and
