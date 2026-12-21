@@ -7,9 +7,10 @@
 # as not found or lost. Serial, about a minute. Usage: ./Allrun [MULES|isoAdvector]
 # NP=8 ./Allrun runs on 8 ranks, split along the vertical, so that the water
 # is transferred across processor boundaries; METHOD=scotch splits with scotch.
-# CUT=1 ./Allrun runs with the bed as cut faces (cutFaces true): the cells at
-# the bed hold water as whole cells, and the flux projected after cells change
-# must stay divergence-free in the cut cells (no volume fraction above 1).
+# CUT=1 ./Allrun runs with the bed as cut faces (cutFaces true): the cells cut
+# by the bed hold water in their fluid part, whose total is conserved like the
+# water above the bed with whole cells, and the flux projected after cells
+# change must stay divergence-free in the cut cells (no volume fraction above 1).
 cd "${0%/*}" || exit 1
 scheme=${1:-MULES}
 NP=${NP:-1}

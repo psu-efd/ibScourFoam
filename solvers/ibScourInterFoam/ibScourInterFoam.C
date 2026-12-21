@@ -59,6 +59,15 @@ Description
     Boundary faces cut by the bed are not treated: keep inlets and outlets
     above the bed. Runs without cut faces are not affected.
 
+    The water of the cells at a height-field bed (bedCellVolumes, default,
+    MULES without suspended load): the lowest fluid cell of a bed column
+    holds water down to the bed elevation; with cut faces every cell cut by
+    the bed holds water in its fluid part, the fraction theta of the cut
+    geometry. The volume-fraction equation and the water balance of the log
+    use these volumes, so that the water above the bed is conserved when
+    the bed moves. 'bedCellVolumes false;' counts the cells as a whole
+    (with cut faces the treatment of v2.0.2).
+
     Stage 1a: fixed solids and bed. The sediment transport with
     a wet/dry bed (stage 1b), the soil under the free surface (stage 2) and
     structures in two phases (stage 3) follow.

@@ -44,7 +44,8 @@ autoPtr<ibSuspendedLoad> suspendedPtr;
 
 // Water volume of the cells at the bed: with bedCellVolumes (default where
 // the options allow it) the lowest fluid cell of every bed column holds water
-// down to the bed elevation, and the conserved volume is the water above the
+// down to the bed elevation, or with cut faces every cell cut by the bed holds
+// water in its fluid part, and the conserved volume is the water above the
 // bed; otherwise the fluid cells count as a whole
 if (ib.hasBed())
 {
@@ -52,10 +53,6 @@ if (ib.hasBed())
     if (!ib.dict().getOrDefault<bool>("bedCellVolumes", true))
     {
         reason = "bedCellVolumes false";
-    }
-    else if (ib.cutFaces())
-    {
-        reason = "cutFaces";
     }
     else if (useIsoAdvector)
     {
@@ -68,6 +65,24 @@ if (ib.hasBed())
     if (reason.empty())
     {
         ib.useBedCellVolumes();
+
+        // A cut cell holds as little as cutThetaMin of its mesh volume,
+        // and the time step follows the Courant number of the mesh
+        // volume: the explicit MULES solve is then not bounded in the
+        // small cut cells, the semi-implicit one (MULESCorr) is
+        if
+        (
+            ib.cutFaces()
+         && !mesh.solverDict(alpha1.name()).getOrDefault("MULESCorr", false)
+        )
+        {
+            WarningInFunction
+                << "Cut cells hold water in their fluid part (bedCellVolumes)"
+                << " and MULESCorr is off: the volume fraction is not bounded"
+                << " where the Courant number of the fluid part of a cut cell"
+                << " exceeds 1. Use 'MULESCorr yes;' (alpha solver dictionary"
+                << " of fvSolution) or 'bedCellVolumes false;'" << nl << endl;
+        }
     }
     else
     {

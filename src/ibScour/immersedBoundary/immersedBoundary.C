@@ -1616,8 +1616,8 @@ bool Foam::immersedBoundary::initialiseFreshCells
     // Water volume of the cells before (Vo) and after (Vn) the
     // re-classification: the mesh volume in fluid cells, zero in solid
     // cells; with bedCellVolumes the lowest fluid cell of a bed column
-    // reaches down to the bed elevation, so that every movement of the bed
-    // changes it
+    // reaches down to the bed elevation (with cut faces: every cut cell
+    // holds its fluid part), so that every movement of the bed changes it
     scalarField f;
     calcWaterVolume(f);
     const scalarField Vn(f*V);
@@ -1884,7 +1884,8 @@ bool Foam::immersedBoundary::initialiseFreshCells
     // (z_b - z_b,old), also when cells changed between solid and fluid.
     // It is placed from the lowest fluid cell of the column upwards or
     // removed from its top. Columns with solid cells above the bed (an
-    // immersed solid) are left to the treatment by cells below
+    // immersed solid; with cut faces: a solid cell that the bed alone
+    // would leave fluid) are left to the treatment by cells below
     if (bedCellVolumes_)
     {
         const scalarField zb(bed_->cellBedElevation());
@@ -1898,8 +1899,12 @@ bool Foam::immersedBoundary::initialiseFreshCells
             }
             else if
             (
-                Cc[celli].z() - zb[celli]
-              > 2*max(solidThreshold_, scalar(1e-5))*Foam::cbrt(V[celli])
+                cutFaces_
+              ? theta_[celli] >= cutThetaMin_
+              : (
+                    Cc[celli].z() - zb[celli]
+                  > 2*max(solidThreshold_, scalar(1e-5))*Foam::cbrt(V[celli])
+                )
             )
             {
                 clean[celli] = 0;
@@ -2154,6 +2159,24 @@ void Foam::immersedBoundary::calcWaterVolume(scalarField& f) const
         return;
     }
 
+    // Cut faces: a cell cut by the bed holds water in its fluid part, the
+    // fraction theta of the cut geometry (at least cutThetaMin in a fluid
+    // cell), so that the water volume and the open parts of the faces
+    // belong to the same bed surface
+    if (cutFaces_)
+    {
+        const scalarField& theta = theta_.primitiveField();
+        const scalar fMin = max(cutThetaMin_, scalar(0.01));
+        forAll(f, celli)
+        {
+            if (status_[celli] != SOLID)
+            {
+                f[celli] = max(min(theta[celli], scalar(1)), fMin);
+            }
+        }
+        return;
+    }
+
     const scalarField zb(bed_->cellBedElevation());
     const cellList& cells = m.cells();
     const faceList& faces = m.faces();
@@ -2237,11 +2260,11 @@ void Foam::immersedBoundary::calcWaterVolume(scalarField& f) const
 
 void Foam::immersedBoundary::useBedCellVolumes()
 {
-    if (!bed_ || cutFaces_ || !bed_->cellBedElevation())
+    if (!bed_ || !bed_->cellBedElevation())
     {
         FatalErrorInFunction
             << "The water volume of the cells at the bed needs a height-field"
-            << " bed without cut faces" << exit(FatalError);
+            << " bed" << exit(FatalError);
     }
     bedCellVolumes_ = true;
 
@@ -2294,8 +2317,13 @@ void Foam::immersedBoundary::useBedCellVolumes()
     reduce(n, sumOp<label>());
     reduce(fMin, minOp<scalar>());
     reduce(fMax, maxOp<scalar>());
-    Info<< "Immersed boundary: the cells at the bed hold water down to the bed"
-        << " elevation: " << n << " cells, " << fMin << " to " << fMax
+    Info<< "Immersed boundary: the cells "
+        << (
+               cutFaces_
+             ? "cut by the bed hold water in their fluid part: "
+             : "at the bed hold water down to the bed elevation: "
+           )
+        << n << " cells, " << fMin << " to " << fMax
         << " of the mesh volume" << endl;
 }
 

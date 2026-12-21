@@ -241,9 +241,14 @@ def setup(a: argparse.Namespace) -> None:
 
     # water: reservoir to the gate plane x = 0 at z0; downstream z1 over the
     # sand and z2 beyond the sill (Case 1: z1 = sand top, i.e. no water).
-    # The boxes start at the rigid floor or the bed: the buried cells below
-    # the bed hold no water (the interfaceHeight gauges integrate alpha over
-    # the whole column), and no air may be left between the water and the bed.
+    # The boxes reach down to the mesh floor, so that every cell with a fluid
+    # part below the still-water level starts full. With cut faces these are
+    # also the cells cut by the bed whose centre lies below it (sand ramp,
+    # downstream face of the sill); filled by cell centre they would start with
+    # air under the water. The value set in the solid cells below the bed is
+    # not kept: the solver gives them the volume fraction of the fluid next to
+    # them at start-up, and the gauges integrate the ghost-free
+    # alpha.waterFluid.
     # Air under water makes the buoyancy term of the k equation (fvOptions) a
     # runaway source: an air wedge on the ramp gave nut = 1e7 nu in the
     # reservoir and throttled the flow through the breach for 4 to 8 s.
@@ -251,13 +256,8 @@ def setup(a: argparse.Namespace) -> None:
         return (f"boxToCell {{ box ({x0:g} {-TANK_HALF - 1:g} {z0:g}) ({x1:g} {TANK_HALF + 1} {z1:g}); "
                 f"fieldValues ( volScalarFieldValue alpha.water {alpha:.6g} ); }}")
 
-    regions = [box(TANK[0] - 1, SAND_X[0], 0.0, c["z0"]),
-               box(SAND_X[0], 0.0, SAND, c["z0"])]
-    # sand ramp: one box per cell column, from the bed at the column centre
-    # (the cells with the centre above the bed are fluid) to the sand surface
-    for i in range(ncells(RAMP, a.dx)):
-        xa = SAND_X[0] + i * a.dx
-        regions.append(box(xa, xa + a.dx, SAND * (i + 0.5) * a.dx / RAMP, SAND + 1e-3))
+    below = FLOOR - 1.0     # below the mesh floor
+    regions = [box(TANK[0] - 1, 0.0, below, c["z0"])]
     # still-water level inside a cell layer: partly full cells, so that the
     # reservoir stands at z0 and not at the nearest cell face
     zf = z_faces(a)
@@ -265,9 +265,9 @@ def setup(a: argparse.Namespace) -> None:
     frac = (c["z0"] - zf[k]) / (zf[k + 1] - zf[k])
     regions.append(box(TANK[0] - 1, 0.0, zf[k], zf[k + 1], frac))
     if c["z1"] > SAND + 1e-9:
-        regions.append(box(0.0, SILL[1] + 1e-3, SAND, c["z1"]))
+        regions.append(box(0.0, SILL[1] + 1e-3, below, c["z1"]))
     if c["z2"] > 1e-9:     # 1 mm beyond the sill: a cell centre may lie at its end
-        regions.append(box(SILL[1] + 1e-3, X_END + 1, 0.0, c["z2"]))
+        regions.append(box(SILL[1] + 1e-3, X_END + 1, below, c["z2"]))
     write(os.path.join(run, "system", "setFieldsDict"), foam(
         "dictionary", "setFieldsDict",
         "defaultFieldValues ( volScalarFieldValue alpha.water 0 );\n\nregions\n(\n    " +
@@ -474,7 +474,7 @@ boundaryField
 // the mesh floor (2 cm below the rigid flume floor z = 0): sand 0.085 m from
 // x = -1.5 (0.20 m ramp) to the sill, rigid floor z_r = 0, sill z_r = 0.085
 // at 9.00-9.05 m.
-cutFaces        false;
+cutFaces        true;           // the cells at the bed are cut by it (false: whole cells)
 wallSink        tangential;
 fluidAlphaField true;           // alpha.waterFluid for the gauges
 

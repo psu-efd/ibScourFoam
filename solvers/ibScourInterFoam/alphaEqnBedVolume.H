@@ -29,7 +29,8 @@ Description
 
         f d(alpha)/dt + div(alpha phi) = 0
 
-    where f is the part of the cell above the bed elevation
+    where f is the part of the cell above the bed elevation, with cut faces
+    the fluid fraction of the cell cut by the bed
     (immersedBoundary::transportVolume; 1 away from the bed). The conserved
     volume sum(f alpha V) is the water above the bed, whatever the position
     of the bed in the mesh.

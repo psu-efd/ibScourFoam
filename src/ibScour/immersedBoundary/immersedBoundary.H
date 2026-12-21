@@ -55,7 +55,9 @@ Description
     element of a cut cell follows from closure, A_w n_w = sum_f (1 -
     alpha_f) S_f; its wall distance is that of the cell centre, or, for a
     centre below the bed, that of the fluid part, y = theta V/(2 A_w).
-    Other solids keep the blocking treatment.
+    Other solids keep the blocking treatment. The transport equations of
+    the flow use the mesh volume of a cut cell; the two-phase solver gives
+    the volume-fraction equation the volume theta V (useBedCellVolumes).
 
     Centroid-consistent cut cells (optional 'cutCentroids' sub-dictionary):
     the velocity and pressure of a cut cell are fluid-volume averages, i.e.
@@ -215,13 +217,15 @@ private:
         //- The cells were classified again since the last transfer of water
         mutable bool reclassified_;
 
-        //- The fluid cells at the bed hold water down to the bed elevation
-        //- (useBedCellVolumes)
+        //- The fluid cells at the bed hold water down to the bed elevation,
+        //- with cut faces in their fluid part (useBedCellVolumes)
         bool bedCellVolumes_;
 
         //- Water volume of the cells as a fraction of the mesh volume
         //- (bedCellVolumes): 0 in solid cells, (z_top - z_b)/(z_top -
-        //- z_bottom) in the lowest fluid cell of a bed column, 1 elsewhere
+        //- z_bottom) in the lowest fluid cell of a bed column, 1 elsewhere.
+        //- With cut faces: the fluid fraction theta of the cells cut by
+        //- the bed
         mutable autoPtr<volScalarField> waterVolume_;
 
         //- Cells whose centre is closer than solidThreshold*h to a solid
@@ -820,13 +824,15 @@ public:
             scalar fluidVolume(const volScalarField& alpha) const;
 
             //- Let the lowest fluid cell of every bed column hold water
-            //- down to the bed elevation instead of to its lower face
-            //- (two-phase solver, height-field bed without cut faces).
-            //- The volume-fraction equation must then be solved with
-            //- transportVolume()
+            //- down to the bed elevation instead of to its lower face, or,
+            //- with cut faces, every cell cut by the bed hold water in its
+            //- fluid part instead of in the whole cell (two-phase solver,
+            //- height-field bed). The volume-fraction equation must then
+            //- be solved with transportVolume()
             void useBedCellVolumes();
 
             //- The cells at the bed hold water down to the bed elevation
+            //- (with cut faces: in their fluid part)
             bool bedCellVolumes() const noexcept
             {
                 return bedCellVolumes_;

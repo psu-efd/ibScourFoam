@@ -17,8 +17,8 @@
 #
 # Requirements: OpenFOAM v2606 with ibScourFoam built (./Allwmake at the
 # repository root), Python >= 3.8 ($PYTHON, default python3) for make_case.py.
-# 20 s of flow take about 15 min on 32 ranks (coarse) and 50 min on 64 ranks
-# (fine) on Intel Ice Lake nodes.
+# 20 s of flow take about 20 min on 32 ranks (coarse) and 60 min on 64 ranks
+# (fine) on AMD EPYC 9354 nodes.
 # -----------------------------------------------------------------------------
 
 cd "${0%/*}" || exit 1
