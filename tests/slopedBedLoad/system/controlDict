@@ -1,0 +1,24 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      controlDict;
+}
+// One step of 1e-6 s: the bed load is evaluated on the initial bed, which
+// the step changes by less than 1e-9 m
+application     ibScourPimpleFoam;
+startFrom       startTime;
+startTime       0;
+stopAt          endTime;
+endTime         1e-6;
+deltaT          1e-6;
+adjustTimeStep  no;
+writeControl    timeStep;
+writeInterval   1;
+purgeWrite      0;
+writeFormat     ascii;
+writePrecision  12;
+timeFormat      general;
+timePrecision   6;
+runTimeModifiable no;

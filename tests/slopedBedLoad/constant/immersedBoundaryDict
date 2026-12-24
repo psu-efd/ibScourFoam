@@ -1,0 +1,102 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2606                                 |
+|   \\  /    A nd           | Website:  www.openfoam.com                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      immersedBoundaryDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Bed-only test of the bed load on a sloping bed: a plane bed
+// z_b = 0.4 (x - 0.2) + 0.3 (y - 0.2) (slope 0.5, 26.6 degrees) under a
+// prescribed bed shear stress whose horizontal part turns through 360 degrees
+// along y and grows from 1e-4 to 9e-4 m2/s2 along x (Shields number of the
+// horizontal part 0.024 to 0.21), so that every face has its own direction to
+// the slope and its own magnitude. check.py compares the bed-load flux of
+// every interior face with the value built from the three-dimensional
+// geometry of the bed plane (bedShearStress full, the default), and with the
+// plan-view relations of the releases up to v2.0.3 (bedShearStress
+// horizontal; Allrun switches the entry below on for the second run).
+
+solveFlow       false;
+
+bed
+{
+    type            heightField;
+    floorPatch      bottom;
+    initialElevation
+    {
+        type        expression;
+        expression  #{ 0.4*(pos().x() - 0.2) + 0.3*(pos().y() - 0.2) #};
+    }
+    openBoundaries  ();
+
+    grainDiameter   0.00026;
+    specificGravity 2.65;
+    porosity        0.4;
+    gravity         9.81;
+    criticalShields 0.05;
+    frictionCoefficient 0.625;
+    bedLoad         engelundFredsoe;
+    // bedShearStress  horizontal;
+    bedSlope        { model none; }
+    smoothShear     0;
+
+    morphStartTime  0;
+    morphFactor     1;
+    maxBedChange    1e-4;
+    updateDistance  1e-3;
+    sandSlide       false;
+
+    prescribedShear
+    {
+        type        expression;
+        expression
+        #{
+            (1e-4 + 2e-3*pos().x())
+           *vector
+            (
+                cos(15.707963267948966*pos().y()),
+                sin(15.707963267948966*pos().y()),
+                0
+            )
+        #};
+    }
+
+    seepage
+    {
+        type        none;
+    }
+}
+
+cutFaces        true;
+wallSink        tangential;
+
+solids
+{
+}
+
+turbulence
+{
+    kTreatment      equilibrium;
+}
+
+wallModel
+{
+    mode            stress;
+    reportMaxShear  false;
+    wallLaw
+    {
+        type            vanDriest;
+        ks              0.0005;
+    }
+}
+
+// ************************************************************************* //

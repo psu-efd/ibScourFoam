@@ -40,8 +40,8 @@ runs the folder's own `Allrun` there, prepares a ParaView view and writes
 `metrics.json` with `check.py`. A variant can also be run by hand: copy its
 folder anywhere and call its `Allrun`. Initial flow fields with the inflow
 profile are set by `setExprFields` (`system/setExprFieldsDict`). The
-self-contained cases (`buriedCylinder2D`, `rigidFloor`, `suspendedLoad/cases/*`,
-`freeSurface/*`) run in place with their own `Allrun`.
+self-contained cases (`buriedCylinder2D`, `rigidFloor`, `slopedBedLoad`,
+`suspendedLoad/cases/*`, `freeSurface/*`) run in place with their own `Allrun`.
 
 ## Bed level and area mesh
 
@@ -117,6 +117,7 @@ scripts incrementally, so editing a running script corrupts the job.
 | T3 `humpMigration` | Exner + bed load + IB update on a migrating hump (quasi-2D) | 25 k cells, serial, 1800 steps, hump run + flat control | ≈ 5 min per run |
 | `bedInput` | bed-level input: expression, scattered survey points (mappedFile), STL surface, non-erodible floor; area mesh from makeFaMesh; 4-rank decompose, run and reconstruct with the stock tools | 32 k cells, bed only, 2 steps per variant | ≈ 1 min |
 | `buriedCylinder2D` | solid overlap of the height field: a half-buried immersed cylinder in a 2D bed-only channel (prescribed shear, no flow); the sand under the cylinder is released as bed change, not sediment; columns under a solid are inactive until exposed; deposition stops at the underside | 2.9 k cells, serial and 4 ranks, 400 steps | ≈ 5 s |
+| `slopedBedLoad` | bed load on a sloping bed: a plane bed of slope 0.5 under a prescribed bed shear stress of every direction to the slope (bed only); the bed-load flux of every interior face against the value built from the three-dimensional geometry of the bed plane (Shields number of the full stress, angle in the bed plane, bed load along the bed counted across plan-view edges), to 1e-8; second run with `bedShearStress horizontal` against the plan-view relations of the releases up to v2.0.3; third run with a friction coefficient below the slope of the bed: the bed gradient in these relations is limited to the friction coefficient (flux to 1e-6); the vertical stress component of the bed output in all runs | 32 k cells, serial, one step per run | seconds |
 
 ### `pipelineScour` (primary debugging case)
 

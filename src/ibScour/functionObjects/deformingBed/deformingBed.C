@@ -76,6 +76,8 @@ void Foam::functionObjects::deformingBed::calcShearStress()
         const label facei = faceLabels[i] - bp.start();
         tau[i] =
            -nuEff[facei]*(snGradU[facei] - n[facei]*(n[facei] & snGradU[facei]));
+        // Horizontal components; the sediment core restores the vertical
+        // one from the bed slope (the stress is tangent to the bed)
         tau[i].z() = 0;
     }
     tauField.correctBoundaryConditions();

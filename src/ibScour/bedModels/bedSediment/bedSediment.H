@@ -34,9 +34,43 @@ Description
     flat, static patch whose plan view is the bed: a floor patch of the
     flow mesh (immersed boundary) or the bed patch of a separate bed mesh
     (body-fitted, deforming flow mesh; see bedRegionMesh). z_b is a field
-    on it, so all geometry is that of the horizontal projection. The coupling supplies the
-    bed shear stress and the active flags per face; the core computes the
-    bed load and advances z_b:
+    on it, so the Exner balance is that of the horizontal projection. The
+    coupling supplies the horizontal components of the bed shear stress and
+    the active flags per face; the core computes the bed load and advances
+    z_b:
+
+    - Bed shear stress on a sloping bed ('bedShearStress' entry, full by
+      default). The stress is tangent to the bed, so its vertical component
+      is tau_h . grad(z_b) and its magnitude
+          |tau| = |tau_h| sqrt(1 + (t_h . grad z_b)^2),
+      t_h = tau_h/|tau_h|. The Shields number is that of the full stress
+      and the angle between the stress and the down-slope direction (in
+      the correction of the critical Shields number) is measured in the bed
+      plane. The bed load q(theta, theta_c) is a rate per unit width in
+      the bed plane; the Exner balance needs the rate per unit width in
+      plan view,
+          q_h = q sqrt(1 + |grad z_b|^2) tau_h/|tau|
+      (q for transport along the line of steepest slope, q/cos(beta) for
+      transport along a contour). In these relations |grad z_b| is limited
+      to the friction coefficient (the angle of repose), like the slope
+      angle in the critical Shields number: the gradient of a face next to
+      bed covered by a structure, which stays where it is while the bed
+      around it is lowered, is not a slope of the sand surface, and without
+      the limit the Shields number there grows with the step in the bed.
+      The friction coefficient of the limit carries the seepage and
+      liquefaction factors, as in the threshold and in the sand slide.
+      With a horizontal seepage force the down-slope direction is that of
+      the apparent slope, taken on the bed itself. The down-slope term of
+      the bed-slope models, -gamma |q0| grad(z_b), is unchanged: it is the
+      plan view of a transport gamma |q0| tan(beta) down the line of
+      steepest slope, and |q0| is the rate in the bed plane from the full
+      Shields number. The bed output writes the stress with the vertical
+      component of the last Exner sub-step (zero as long as the bed is
+      frozen). 'bedShearStress horizontal' gives the treatment of the
+      releases up to v2.0.3: Shields number from |tau_h|, angle in plan
+      view, q_h = q t_h; on a slope of angle beta its Shields number is
+      lower by a factor down to cos(beta) (stress along the line of
+      steepest slope).
 
     - Exner equation in flux form, (1 - n) dz_b/dt + div(q) = 0, explicit
       with upwind edge fluxes and sub-cycling limited by maxBedChange;
@@ -63,7 +97,8 @@ Description
     - Gravitational (down-slope) bed load ('bedSlope' entry, optional):
       q = q0 (t - gamma grad z_b) with gamma = 1/f(theta), as an edge flux
       -gamma |q0| dz_b/dn with a compact two-point gradient (which also
-      damps grid-scale bed modes):
+      damps grid-scale bed modes); |q0| is the bed-load rate in the bed
+      plane:
         - kochFlokstra: gamma = alpha sqrt(theta_c0/theta) (Koch &
           Flokstra 1981; Struiksma et al. 1985, J. Hydraul. Res.
           23:57-79), alpha 1.5 by default;
@@ -122,8 +157,9 @@ Description
       clamped and its volume reported.
     - Global sediment-volume balance reported every step.
     - Bed surface written to postProcessing/bed/<time>/ (VTK, merged in
-      parallel) with z_b, the bed shear stress, the bed-load flux, the
-      active and fixed flags.
+      parallel) with z_b, the bed shear stress (with its vertical
+      component, unless 'bedShearStress horizontal'), the plan-view
+      bed-load flux, the active and fixed flags.
 
     The dictionary entries are those of the bed model that owns the core
     (see heightFieldBed).
@@ -237,6 +273,12 @@ class bedSediment
             //- Kinematic viscosity of the water [m2/s] for the van Rijn
             //- particle parameter D* (default 1e-6)
             scalar nu_;
+
+            //- Shields number from the full bed shear stress and bed load
+            //- along the bed (bedShearStress full, the default), or from
+            //- the horizontal part of the stress with a plan-view bed load
+            //- (bedShearStress horizontal, releases up to v2.0.3)
+            bool fullShear_;
 
             //- Morphological acceleration factor as a function of time
             //- (constant, table, ramp, ...; default 1)
@@ -365,6 +407,10 @@ class bedSediment
 
         //- Down-slope transport coefficient gamma |q0| per face [m2/s]
         scalarField slopeCoeff_;
+
+        //- Vertical component of the bed shear stress that the bed load
+        //- used (bedShearStress full) [m2/s2]
+        scalarField tauZ_;
 
         //- Seepage effect on sediment mobility (none by default)
         autoPtr<seepageModel> seepage_;
@@ -548,7 +594,8 @@ public:
             //- Set z_b (e.g. the initial bathymetry from the mesh) [m]
             void setElevation(const scalarField& zb);
 
-            //- Bed shear stress (kinematic) [m2/s2], set by the coupling
+            //- Horizontal components of the bed shear stress (kinematic)
+            //- [m2/s2], set by the coupling
             areaVectorField& tau()
             {
                 return *tauPtr_;

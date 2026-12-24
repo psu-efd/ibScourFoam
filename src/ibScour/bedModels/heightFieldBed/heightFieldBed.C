@@ -359,6 +359,8 @@ void Foam::heightFieldBed::collectShearStress(const immersedBoundary& ib)
         (
             sumA[facei] > VSMALL ? sumTauA[facei]/sumA[facei] : vector::zero
         );
+        // Horizontal components; the sediment core restores the vertical
+        // one from the bed slope (the stress is tangent to the bed)
         tau[facei].z() = 0;
     }
     tauField.correctBoundaryConditions();
@@ -683,6 +685,7 @@ bool Foam::heightFieldBed::evolve(const immersedBoundary& ib, const scalar dt)
         forAll(tau, facei)
         {
             tau[facei] = (active[facei] > 0.5 ? values[facei] : vector::zero);
+            // Horizontal components (see collectShearStress)
             tau[facei].z() = 0;
         }
         tauField.correctBoundaryConditions();

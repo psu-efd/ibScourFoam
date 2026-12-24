@@ -406,27 +406,23 @@ void Foam::bedSediment::calcBedLoad()
     slopeCoeff_.resize(q.size());
     slopeCoeff_ = 0;
 
+    tauZ_.resize(q.size());
+    tauZ_ = 0;
+
     forAll(q, facei)
     {
-        const scalar magTau = mag(tau[facei]);
+        // The coupling supplies the horizontal components of the bed shear
+        // stress
+        const scalar magTauH = mag(tau[facei]);
 
-        // Generalised Shields number (Francalanci et al. 2008: unity for
-        // the other seepage models)
-        scalar theta =
-            magTau/sg*seepage_->thetaFactor(iSeep[facei]);
-        if (maxShields_ > 0 && theta > maxShields_)
-        {
-            theta = maxShields_;
-            ++windowClipped_;
-        }
-
-        if (magTau < VSMALL)
+        if (magTauH < VSMALL)
         {
             q[facei] = Zero;
             continue;
         }
 
-        const vector tHat(tau[facei]/magTau);
+        // Direction of the bed shear stress in plan view
+        const vector tHat(tau[facei]/magTauH);
 
         // Seepage: reduced effective weight (critical Shields number) and
         // friction coefficient
@@ -442,6 +438,48 @@ void Foam::bedSediment::calcBedLoad()
            *liquefiedFactor(facei, liqThetaCFactor_);
         const scalar betaMax = Foam::atan(mus);
 
+        // The stress is tangent to the bed, so its vertical component is
+        // tau_h . grad(z_b): 'stretch' is the ratio of the full stress to
+        // its horizontal part. A bed load q along the bed (per unit width in
+        // the bed plane) crosses a plan-view edge at the rate
+        // q sqrt(1 + |grad z_b|^2)/stretch per unit plan length along the
+        // plan-view direction of the stress ('planFactor': 1 for transport
+        // along the line of steepest slope, 1/cos(beta) along a contour).
+        // The gradient is limited to the angle of repose, like the slope
+        // angle of the threshold below: the sand surface is no steeper (the
+        // sand slide works with the same friction coefficient, seepage and
+        // liquefaction factors included), and the gradient of a face next to
+        // bed covered by a structure (frozen under it while the bed around
+        // it is lowered) is not a slope of the sand surface
+        scalar stretch = 1;
+        scalar planFactor = 1;
+        vector gBed(Zero);
+        scalar tDotG = 0;
+        if (fullShear_)
+        {
+            gBed = vector(gradZb[facei].x(), gradZb[facei].y(), 0);
+            const scalar magGBed = mag(gBed);
+            if (magGBed > mus)
+            {
+                gBed *= mus/magGBed;
+            }
+            tDotG = (tHat & gBed);
+            stretch = Foam::sqrt(1 + sqr(tDotG));
+            planFactor = Foam::sqrt(1 + magSqr(gBed))/stretch;
+            tauZ_[facei] = magTauH*tDotG;
+        }
+        const scalar magTau = magTauH*stretch;
+
+        // Generalised Shields number (Francalanci et al. 2008: unity for
+        // the other seepage models)
+        scalar theta =
+            magTau/sg*seepage_->thetaFactor(iSeep[facei]);
+        if (maxShields_ > 0 && theta > maxShields_)
+        {
+            theta = maxShields_;
+            ++windowClipped_;
+        }
+
         // Bed slope angle and angle between the flow and the downslope
         // direction (Roulund et al. 2005, Eq. 25); the horizontal seepage
         // force adds an apparent slope
@@ -454,6 +492,19 @@ void Foam::bedSediment::calcBedLoad()
         if (magGrad > VSMALL)
         {
             cosPhi = (tHat & (-grad/magGrad));
+            if (fullShear_)
+            {
+                // Angle in the bed plane (the line above: in plan view):
+                // the stress and the down-slope direction, both lifted onto
+                // the bed (vertical component = horizontal part . grad z_b).
+                // Without seepage this is cosPhi sqrt((1 + tan^2 beta)
+                // /(1 + cosPhi^2 tan^2 beta)); with a horizontal seepage
+                // force the down-slope direction of the apparent slope is
+                // taken on the bed itself
+                const vector s3(tHat.x(), tHat.y(), tDotG);
+                const vector d3(-grad.x(), -grad.y(), -(grad & gBed));
+                cosPhi = (s3 & d3)/(mag(s3)*mag(d3));
+            }
         }
         const scalar sin2Phi = max(1 - sqr(cosPhi), scalar(0));
 
@@ -498,7 +549,7 @@ void Foam::bedSediment::calcBedLoad()
             }
         }
 
-        q[facei] = qStar*qScale*tHat;
+        q[facei] = qStar*qScale*planFactor*tHat;
 
         if (qStar > 0 && slopeModel_ != "none")
         {
@@ -1589,10 +1640,19 @@ void Foam::bedSediment::writeSurface() const
     vectorField slopeFace(pp.size(), Zero);
     scalarField fixedFace(pp.size(), Zero);
 
+    // Bed shear stress with the vertical component that the bed load used
+    // (the stress is tangent to the bed; the area field holds the horizontal
+    // components)
+    const bool haveTauZ = fullShear_ && tauZ_.size() == patchFace.size();
+
     forAll(patchFace, i)
     {
         zbFace[patchFace[i]] = zbPtr_->primitiveField()[i];
         tauFace[patchFace[i]] = tauPtr_->primitiveField()[i];
+        if (haveTauZ)
+        {
+            tauFace[patchFace[i]].z() = tauZ_[i];
+        }
         qFace[patchFace[i]] = qPtr_->primitiveField()[i];
         activeFace[patchFace[i]] = activePtr_->primitiveField()[i];
         seepFace[patchFace[i]] = seepagePtr_->primitiveField()[i];
@@ -1674,6 +1734,10 @@ Foam::bedSediment::bedSediment
     mus_(dict.getOrDefault<scalar>("frictionCoefficient", 0.63)),
     bedLoad_(dict.getOrDefault<word>("bedLoad", "engelundFredsoe")),
     nu_(dict.getOrDefault<scalar>("kinematicViscosity", 1e-6)),
+    fullShear_
+    (
+        dict.getOrDefault<word>("bedShearStress", "full") == "full"
+    ),
     morphFactor_
     (
         Function1<scalar>::NewIfPresent("morphFactor", dict, word::null, &mesh)
@@ -1795,6 +1859,13 @@ Foam::bedSediment::bedSediment
         FatalIOErrorInFunction(dict)
             << "bedSlope model talmon needs a positive flowDepth"
             << exit(FatalIOError);
+    }
+    const word shearMode(dict.getOrDefault<word>("bedShearStress", "full"));
+    if (shearMode != "full" && shearMode != "horizontal")
+    {
+        FatalIOErrorInFunction(dict)
+            << "Unknown bedShearStress " << shearMode
+            << "; use full or horizontal" << exit(FatalIOError);
     }
 
     makeFaMesh(patchName);
@@ -2164,6 +2235,15 @@ Foam::bedSediment::bedSediment
         << ", open boundaries " << openBoundaries_
         << ", bed-slope transport " << slopeModel_
         << ", fixed strips " << fixedBed_.toc() << endl;
+
+    Info<< "    Bed: Shields number from the "
+        << (
+                fullShear_
+              ? "full bed shear stress, bed load along the bed"
+              : "horizontal part of the bed shear stress (plan-view bed"
+                " load, releases up to v2.0.3)"
+           )
+        << endl;
 
     if (adaptLength_ < 0)
     {

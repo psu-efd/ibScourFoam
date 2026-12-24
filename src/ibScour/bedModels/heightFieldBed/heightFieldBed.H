@@ -79,6 +79,11 @@ Usage
         criticalShields 0.05;           // flat-bed theta_c0
         frictionCoefficient 0.63;       // mu_s = tan(angle of repose)
         bedLoad         engelundFredsoe;// | meyerPeterMuller
+        bedShearStress  full;           // Shields number from the full bed
+                                        // shear stress, bed load along the
+                                        // bed | horizontal: from its
+                                        // horizontal part, plan-view bed
+                                        // load (releases up to v2.0.3)
 
         morphFactor     1;
         morphStartTime  0;              // bed frozen before this time [s]
@@ -86,7 +91,8 @@ Usage
         updateDistance  5e-4;           // re-classify after this change [m]
 
         // Testing only: either replaces the IB wall shear stress
-        // by a PatchFunction1<vector> on the floor patch ...
+        // by a PatchFunction1<vector> on the floor patch (its horizontal
+        // components are used) ...
         // prescribedShear { type expression; expression #{ vector(1e-3, 0, 0) #}; }
         // ... or the Exner advance by a prescribed elevation z_b(x, y, t)
         // prescribedElevation { type expression; expression #{ -0.02*time() #}; }
@@ -223,8 +229,8 @@ class heightFieldBed
         const polyPatch& floorPatch_;
 
         //- Optional prescribed bed shear stress [m2/s2] on the floor patch
-        //- (testing: replaces the IB wall shear; the active flags still
-        //- come from the classification)
+        //- (testing: its horizontal components replace the IB wall shear;
+        //- the active flags still come from the classification)
         autoPtr<PatchFunction1<vector>> prescribedShear_;
 
         //- Optional prescribed bed elevation [m] on the floor patch

@@ -1,0 +1,35 @@
+#!/bin/bash
+# Bed load on a sloping bed: a plane bed of slope 0.5 under a prescribed bed
+# shear stress of every direction to the slope (bed only, one step). The
+# bed-load flux of every interior face must equal the value built from the
+# three-dimensional geometry of the bed plane: Shields number of the full
+# stress (its vertical component is tau_h . grad z_b), angle to the down-slope
+# direction in the bed plane, and the bed load along the bed counted across
+# plan-view edges. The second run (bedShearStress horizontal) must reproduce
+# the plan-view relations of the releases up to v2.0.3. The third run
+# (frictionCoefficient 0.4, below the slope of the bed) checks that the bed
+# gradient in these relations is limited to the friction coefficient. Serial,
+# seconds.
+# Usage: ./Allrun
+cd "${0%/*}" || exit 1
+PYTHON=${IBS_PYTHON:-python3}
+dict=constant/immersedBoundaryDict
+status=0
+blockMesh > log.blockMesh 2>&1 || { echo "blockMesh failed"; exit 1; }
+cp $dict $dict.keep
+for mode in full horizontal limited
+do
+    for d in [0-9]*; do [[ $d =~ ^[0-9.eE+-]+$ ]] && rm -rf "./$d"; done
+    rm -rf postProcessing constant/finite-area log.makeFaMesh log.ibScourPimpleFoam
+    cp -r 0.orig 0
+    [ $mode = horizontal ] && sed -i "s|^    // bedShearStress  horizontal;|    bedShearStress  horizontal;|" $dict
+    [ $mode = limited ] && sed -i "s|^    frictionCoefficient 0.625;|    frictionCoefficient 0.4;|" $dict
+    makeFaMesh > log.makeFaMesh 2>&1 || { echo "makeFaMesh failed"; status=1; }
+    ibScourPimpleFoam > log.ibScourPimpleFoam 2>&1 || { echo "ibScourPimpleFoam failed"; status=1; }
+    cp $dict.keep $dict
+    grep "Bed: Shields number" log.ibScourPimpleFoam
+    $PYTHON check.py . $mode || status=1
+    cp log.ibScourPimpleFoam log.ibScourPimpleFoam.$mode
+done
+rm -f $dict.keep
+exit $status
