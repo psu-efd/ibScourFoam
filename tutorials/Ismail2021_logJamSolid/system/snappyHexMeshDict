@@ -1,0 +1,186 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2606                                 |
+|   \\  /    A nd           | Website:  www.openfoam.com                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      snappyHexMeshDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Castellation only: the structure is an axis-aligned box on the inch grid,
+// so the castellated surface is exact. Levels (base cell 1 in):
+// 1 = 12.7 mm, 2 = 6.35 mm, 3 = 3.175 mm. Level 3 lies within 40 mm of the
+// structure. Level 2 fills the boxes that hold the scour hole and the
+// deposits.
+
+castellatedMesh true;
+snap            false;
+addLayers       false;
+
+geometry
+{
+    // the solid structure, 12 in square against the wall y = -0.762 m
+    structure
+    {
+        type searchableBox;
+        min (0 -0.762 -0.6);
+        max (0.3048 -0.4572 0.6);
+    }
+
+    // whole water column and the sediment around and behind the structure
+    wakeBox
+    {
+        type searchableBox;
+        min (-0.9 -1 -0.45);
+        max ( 3   1  0.4);
+    }
+
+    // bed slab, full width, near field
+    bedNear
+    {
+        type searchableBox;
+        min (-0.7 -1 -0.14);
+        max ( 1.5 1  0.21);
+    }
+
+    // bed slab, full width, far field (deposits)
+    bedFar
+    {
+        type searchableBox;
+        min ( 1.5 -1 -0.09);
+        max ( 3    1  0.21);
+    }
+
+    // deep part of the hole at the structure
+    holeBox
+    {
+        type searchableBox;
+        min (-0.55 -0.762 -0.35);
+        max ( 1.1   0.05  0.21);
+    }
+}
+
+castellatedMeshControls
+{
+    maxLocalCells       4000000;
+    maxGlobalCells      40000000;
+    minRefinementCells  0;
+    nCellsBetweenLevels 3;
+
+    features
+    (
+    );
+
+    refinementSurfaces
+    {
+        structure
+        {
+            level (3 3);
+            patchInfo
+            {
+                type wall;
+                inGroups (wall);
+            }
+        }
+    }
+
+    resolveFeatureAngle 30;
+
+    refinementRegions
+    {
+        structure
+        {
+            mode distance;
+            levels ((0.04 3));
+        }
+        wakeBox
+        {
+            mode inside;
+            levels ((1e15 1));
+        }
+        bedNear
+        {
+            mode inside;
+            levels ((1e15 2));
+        }
+        bedFar
+        {
+            mode inside;
+            levels ((1e15 2));
+        }
+        holeBox
+        {
+            mode inside;
+            levels ((1e15 2));
+        }
+    }
+
+    locationInMesh (-0.5 0.01 0.15);
+    allowFreeStandingZoneFaces false;
+}
+
+// Not used (snap false, addLayers false); the entries must be present
+snapControls
+{
+    nSmoothPatch 3;
+    tolerance 2.0;
+    nSolveIter 30;
+    nRelaxIter 5;
+    nFeatureSnapIter 10;
+    implicitFeatureSnap false;
+    explicitFeatureSnap true;
+    multiRegionFeatureSnap false;
+}
+
+addLayersControls
+{
+    relativeSizes true;
+    layers
+    {
+    }
+    expansionRatio 1.15;
+    finalLayerThickness 0.5;
+    minThickness 0.1;
+    nGrow 0;
+    featureAngle 60;
+    slipFeatureAngle 30;
+    nRelaxIter 3;
+    nSmoothSurfaceNormals 1;
+    nSmoothNormals 3;
+    nSmoothThickness 10;
+    maxFaceThicknessRatio 0.5;
+    maxThicknessToMedialRatio 0.3;
+    minMedialAxisAngle 90;
+    nBufferCellsNoExtrude 0;
+    nLayerIter 50;
+}
+
+meshQualityControls
+{
+    maxNonOrtho 65;
+    maxBoundarySkewness 20;
+    maxInternalSkewness 4;
+    maxConcave 80;
+    minVol 1e-13;
+    minTetQuality 1e-15;
+    minArea -1;
+    minTwist 0.02;
+    minDeterminant 0.001;
+    minFaceWeight 0.05;
+    minVolRatio 0.01;
+    minTriangleTwist -1;
+    nSmoothScale 4;
+    errorReduction 0.75;
+}
+
+mergeTolerance 1e-6;
+
+
+// ************************************************************************* //

@@ -1,0 +1,47 @@
+#!/bin/bash
+# -----------------------------------------------------------------------------
+# Allrun: clear-water scour at a porous log jam on the side wall of a flume,
+# Ismail et al. (2021), immersed height-field bed, ibScourPimpleFoam
+#
+# Mesh: blockMesh + snappyHexMesh, castellation only (7.55 M cells; about
+# 5 min and 8 GB serial). Run: 45 s of flow on the fixed bed, then
+# the mobile bed with a morphological factor of up to 1000, to t = 266 s
+# (50 h of morphological time); 0.61 s per step on 128 ranks (AMD EPYC 9354),
+# i.e. about 21 h. Shorten the run with endTime in system/controlDict.
+#
+# Usage:
+#     ./Allrun            # NP=128 by default
+#     NP=64 ./Allrun
+# -----------------------------------------------------------------------------
+
+cd "${0%/*}" || exit 1
+NP=${NP:-128}
+set -e
+
+if [ ! -f constant/polyMesh/faces ]
+then
+    blockMesh > log.blockMesh 2>&1
+    snappyHexMesh -overwrite > log.snappyHexMesh 2>&1
+    renumberMesh -overwrite > log.renumberMesh 2>&1
+    checkMesh > log.checkMesh 2>&1 || true
+fi
+rm -rf 0 && cp -r 0.orig 0
+
+# 128 ranks: 16 x 8 blocks in plan, the decomposition of the run in
+# README.md; scotch for any other number of ranks
+foamDictionary -entry numberOfSubdomains -set "$NP" system/decomposeParDict > /dev/null
+if [ "$NP" -eq 128 ]
+then
+    foamDictionary -entry method -set hierarchical system/decomposeParDict > /dev/null
+else
+    foamDictionary -entry method -set scotch system/decomposeParDict > /dev/null
+fi
+decomposePar -force -no-finite-area > log.decomposePar 2>&1
+# The bed area mesh on the floor patch (system/finite-area/faMeshDefinition)
+mpirun -np "$NP" --bind-to core makeFaMesh -parallel > log.makeFaMesh 2>&1
+mpirun -np "$NP" --bind-to core ibScourPimpleFoam -parallel > log.ibScourPimpleFoam 2>&1
+# To reconstruct (reconstructPar of v2606 crashes on the finite-area fields):
+#     mpirun -np $NP redistributePar -reconstruct -parallel
+echo "finished; bed in postProcessing/bed/<time>/bed.vtp, t_m in postProcessing/bed/morphTime.dat"
+
+#------------------------------------------------------------------------------

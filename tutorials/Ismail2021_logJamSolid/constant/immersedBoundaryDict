@@ -1,0 +1,87 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2606                                 |
+|   \\  /    A nd           | Website:  www.openfoam.com                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      immersedBoundaryDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Clear-water scour at a log jam on the side wall of a flume, Ismail et al.
+// (2021): sand of 0.94 mm under a 0.305 m deep current (rigid lid).
+// 45 s of flow on the fixed bed, then the mobile bed with a morphological
+// factor of 200 that rises to 1000 (50 h of morphology at 265 s of flow).
+
+bed
+{
+    type            heightField;
+    floorPatch      bottom;
+    initialElevation 0;
+    openBoundaries  (inlet outlet);
+    fixedBed
+    {
+        inlet       0.3;        // fixed strip of bed at the inlet (m)
+    }
+
+    grainDiameter   0.00094;
+    specificGravity 2.65;
+    porosity        0.4;
+    gravity         9.81;
+    criticalShields 0.0171;
+    frictionCoefficient 0.625;  // angle of repose 32 deg
+    bedLoad         engelundFredsoe;
+    bedShearStress  full;       // stress along the bed (the default)
+
+    bedSlope
+    {
+        model       kochFlokstra;
+        alpha       1.5;
+    }
+
+    morphStartTime  45;         // flow spin-up on the fixed bed
+    // 200 until 75 s, then linear to 1000 at 115 s
+    morphFactor     table ((75 200) (115 1000));
+    maxBedChange    0.0005;     // per Exner sub-step (m)
+    updateDistance  0.002;
+
+    sandSlide       true;
+    slideDiffusivity 0.001;
+    slideTolerance  0.02;
+    slideMaxIter    2000;
+}
+
+cutFaces        true;       // apertures for the height-field bed
+
+wallSink        tangential;
+
+// The structure is a wall patch of the mesh, not an immersed solid
+solids
+{
+}
+
+turbulence
+{
+    kTreatment      equilibrium;
+}
+
+wallModel
+{
+    mode            stress;
+    reportMaxShear  true;
+
+    wallLaw
+    {
+        type            vanDriest;
+        ks              0.00235;    // calibrated, 2.5 grain diameters
+    }
+}
+
+
+// ************************************************************************* //

@@ -1,0 +1,91 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  v2606                                 |
+|   \\  /    A nd           | Website:  www.openfoam.com                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      blockMeshDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Solid log jam (square column, L = 12 in = 0.3048 m) against the side wall
+// of the flume of Ismail et al. (2021): flume width 60 in, flow depth L.
+// The geometry sits on an inch grid, so the base cell is 1 in and the faces
+// of the structure coincide with cell faces at every refinement level.
+// x: -3.5 L .. 9 L, with x = 0 at the upstream face of the structure;
+// y: the full width, the structure stands against the wall y = -30 in;
+// z: initial bed at 0, floor of the mesh at -1.5 L, rigid lid at +L.
+
+in      0.0254;
+
+xa      #eval{ -42*$in };
+xb      #eval{ 108*$in };
+ya      #eval{ -30*$in };
+yb      #eval{  30*$in };
+zc      #eval{ -18*$in };
+zb      #eval{  12*$in };
+
+nx      150;
+ny      60;
+nz      30;
+
+scale   1;
+
+vertices
+(
+    ($xa $ya $zc)
+    ($xb $ya $zc)
+    ($xb $yb $zc)
+    ($xa $yb $zc)
+    ($xa $ya $zb)
+    ($xb $ya $zb)
+    ($xb $yb $zb)
+    ($xa $yb $zb)
+);
+
+blocks
+(
+    hex (0 1 2 3 4 5 6 7) ($nx $ny $nz) simpleGrading (1 1 1)
+);
+
+edges
+(
+);
+
+boundary
+(
+    inlet
+    {
+        type patch;
+        faces ((0 4 7 3));
+    }
+    outlet
+    {
+        type patch;
+        faces ((1 2 6 5));
+    }
+    frontAndBack
+    {
+        type wall;
+        faces ((0 1 5 4) (3 7 6 2));
+    }
+    bottom
+    {
+        type wall;
+        faces ((0 3 2 1));
+    }
+    top
+    {
+        type patch;
+        faces ((4 5 6 7));
+    }
+);
+
+
+// ************************************************************************* //

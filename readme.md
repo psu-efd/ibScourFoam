@@ -48,6 +48,8 @@ source <OpenFOAM v2606>/etc/bashrc
 | `tutorials/Roulund2005_pierIB` | live-bed scour at a vertical pier (Roulund et al. 2005), immersed bed |
 | `tutorials/Roulund2005_pierBF` | the same pier with the body-fitted deforming bed |
 | `tutorials/damBreakMobileBed` | dam break over a mobile bed, Case 1 and 2 of Soares-Frazao et al. (2012), free surface |
+| `tutorials/Ismail2021_logJamSolid` | clear-water scour at a solid log jam (square column) on a flume wall (Ismail et al. 2021) |
+| `tutorials/Ismail2021_logJamPorous` | the companion test with the porous log jam, a crib of dowels resolved by the mesh |
 
 Each tutorial has a README with the set-up and its cost, and an `Allrun`.
 
