@@ -6,9 +6,9 @@ Dam break over a mobile bed (Soares-Frazão et al. 2012, Case 1; tutorial `damBr
 
 ![Dam break over a mobile bed](docs/media/dambreak_mobile_bed.gif)
 
-Scour around a solid pier and a porous engineered log jam over 40 h of morphological time (the flume of Darzikolaei and Liu 2025), computed with `ibScourPimpleFoam`:
+Scour at a solid structure and a porous log jam against a flume wall over 49.5 h of morphological time (Ismail et al. 2021; tutorials `Ismail2021_logJamSolid` and `Ismail2021_logJamPorous`), computed with `ibScourPimpleFoam`:
 
-![Scour around a solid pier and a porous engineered log jam](docs/media/elj_scour.gif)
+![Scour at a solid structure and a porous log jam against a flume wall](docs/media/elj_scour.gif)
 
 This is version 2. It replaces the original `ibScourFoam` solver (OpenFOAM v5.x / v2206), which remains available as release
 [v1.0.0](https://github.com/psu-efd/ibScourFoam/releases/tag/v1.0.0).
