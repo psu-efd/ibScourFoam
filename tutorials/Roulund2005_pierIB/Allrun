@@ -5,9 +5,11 @@
 #
 # Mesh: blockMesh + snappyHexMesh around the pier (8.0 M cells; about 15 min
 # and 13 GB serial). Run: 20 s of flow on the fixed bed, then the mobile bed
-# with morphological factor 2 up to t = 170 s (300 s of morphological time),
-# about 85 000 steps; 1.3 s per step on 128 ranks (Intel Ice Lake), i.e.
-# about 30 h. Shorten the run with endTime in system/controlDict.
+# with a morphological factor of 2 up to t = 170 s (300 s of morphological
+# time) and of 10 from t = 180 s, up to t = 324 s (1800 s of morphological
+# time): about 414 000 steps; 0.62 s per step on 128 ranks (AMD EPYC 9354),
+# i.e. about 72 h, of which the first 170 s take about 36 h. Shorten the run
+# with endTime in system/controlDict.
 #
 # Usage:
 #     ./Allrun            # NP=128 by default

@@ -37,6 +37,7 @@ bed
     criticalShields 0.05;     // Roulund et al. (2005) theta_c0
     frictionCoefficient 0.625;
     bedLoad         engelundFredsoe;
+    bedShearStress  full;     // stress in the bed plane (the default)
 
     bedSlope
     {
@@ -45,7 +46,11 @@ bed
     }
 
     morphStartTime  20;    // flow spin-up on the fixed bed
-    morphFactor     2;
+    // Morphological factor 2 up to t = 170 s (300 s of morphological time),
+    // then 10: t = 324 s is 1800 s of morphological time. The table is the
+    // maximum; bedCourant lowers the factor where the bed moves too fast.
+    morphFactor     table ((170 2) (180 10));
+    bedCourant      0.2;
     maxBedChange    1e-4;
     updateDistance  5e-4;
 

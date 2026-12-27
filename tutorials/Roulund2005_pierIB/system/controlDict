@@ -16,8 +16,9 @@ FoamFile
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
 // Live-bed scour at a vertical pier, Roulund et al. (2005): 20 s of flow on
-// the fixed bed, then the mobile bed with morphological factor 2
-// (constant/immersedBoundaryDict): t = 170 s is 300 s of morphological time.
+// the fixed bed, then the mobile bed with a morphological factor of 2 up to
+// t = 170 s and of 10 from t = 180 s (constant/immersedBoundaryDict):
+// t = 170 s is 300 s and t = 324 s is 1800 s of morphological time.
 
 application     ibScourPimpleFoam;
 
@@ -27,7 +28,7 @@ startTime       0;
 
 stopAt          endTime;
 
-endTime         170;
+endTime         324;
 
 deltaT          0.002;
 
