@@ -1,0 +1,24 @@
+{
+    "title": "ibScourFoam: immersed-boundary solvers for scour and bed morphodynamics around structures with OpenFOAM",
+    "description": "<p>ibScourFoam is a set of solvers and libraries for scour and sediment transport around structures with OpenFOAM. The bed is an immersed boundary on a fixed mesh, so the flow mesh does not deform as the bed evolves, and structures of any shape are meshed independently of the bed. <code>ibScourPimpleFoam</code> solves single-phase flow under a rigid lid and <code>ibScourInterFoam</code> two-phase flow with a free surface, both over a mobile bed that follows the Exner equation.</p><p>This record holds the source code of the solvers and of the library <code>libibScour</code>, the verification tests, and the set-ups of the tutorial cases: scour around a vertical cylinder (Roulund et al., 2005), a dam-break wave over a mobile bed (Soares-Frazao et al., 2012), and scour around a solid and a porous log jam on a flume wall (Ismail et al., 2021). The record holds the case set-ups only (meshing and solver dictionaries, boundary data, run scripts) and no model output. Each case is run with its <code>Allrun</code> script.</p><p>Requires OpenFOAM v2606 (ESI/OpenCFD, www.openfoam.com).</p>",
+    "upload_type": "software",
+    "access_right": "open",
+    "license": "gpl-3.0-or-later",
+    "creators": [
+        {
+            "name": "Liu, Xiaofeng",
+            "affiliation": "Department of Civil and Environmental Engineering, The Pennsylvania State University"
+        }
+    ],
+    "keywords": [
+        "scour",
+        "sediment transport",
+        "bed morphodynamics",
+        "immersed boundary method",
+        "cut-cell method",
+        "computational fluid dynamics",
+        "OpenFOAM",
+        "free-surface flow",
+        "large wood"
+    ]
+}
